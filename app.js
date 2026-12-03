@@ -22,6 +22,7 @@
   // у Telegram-версии: посты из KV, сообщения — живыми из VK через Worker.
   var BACKEND_URL = 'https://gradusa22-messages.gradusa22.workers.dev';
   var posts = [];
+  var postsGeneratedAt = ''; // generated_at из posts.json — кэш-бастер картинок
   var conversations = [];
   var unreadTotal = 0;
   var messagesLoaded = false; // сообщения грузятся лениво — при первом открытии вкладки
@@ -43,6 +44,11 @@
   var commentInput = document.getElementById('commentInput');
   var sendReviseBtn = document.getElementById('sendReviseBtn');
   var cancelReviseBtn = document.getElementById('cancelReviseBtn');
+  var imageBtn = document.getElementById('imageBtn');
+  var imageBox = document.getElementById('imageBox');
+  var imageCommentInput = document.getElementById('imageCommentInput');
+  var sendImageBtn = document.getElementById('sendImageBtn');
+  var cancelImageBtn = document.getElementById('cancelImageBtn');
   var backBtn = document.getElementById('backBtn');
   var tabsEl = document.getElementById('tabs');
   var msgBadge = document.getElementById('msgBadge');
@@ -62,13 +68,45 @@
     'НА УТВЕРЖДЕНИИ У ЮРИЯ': 'st-pending',
     'УТВЕРЖДЁН': 'st-approved',
     'ОПУБЛИКОВАН': 'st-published',
-    'ЗАПЛАНИРОВАН': 'st-planned'
+    'ЗАПЛАНИРОВАН': 'st-planned',
+    'КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ': 'st-regen'
   };
 
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  // Рендер текста поста: сначала экранируем HTML, затем — только то
+  // подмножество Markdown, что реально есть в постах: **жирный**,
+  // *курсив*, пустая строка = новый абзац, строки «- пункт» = список,
+  // одиночный перенос внутри абзаца = <br>. Никаких других тегов.
+  function renderPostText(text) {
+    var html = esc(text);
+    html = html.replace(/\*\*([^\*\n]+?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/(^|[\s(>])\*([^\*\n]+?)\*/g, '$1<em>$2</em>');
+    var blocks = html.split(/\n\s*\n/);
+    var out = [];
+    for (var i = 0; i < blocks.length; i++) {
+      var block = blocks[i].replace(/^\s+|\s+$/g, '');
+      if (!block) continue;
+      var lines = block.split('\n');
+      var isList = true;
+      for (var j = 0; j < lines.length; j++) {
+        if (lines[j].indexOf('- ') !== 0) { isList = false; break; }
+      }
+      if (isList) {
+        var items = [];
+        for (var k = 0; k < lines.length; k++) {
+          items.push('<li>' + lines[k].slice(2) + '</li>');
+        }
+        out.push('<ul>' + items.join('') + '</ul>');
+      } else {
+        out.push('<p>' + block.replace(/\n/g, '<br>') + '</p>');
+      }
+    }
+    return out.join('');
   }
 
   // Лоадер вместо пустого экрана, пока идёт запрос.
@@ -153,7 +191,7 @@
     }
     listView.innerHTML = shown.map(function (p) {
       var thumb = p.image
-        ? '<img class="post-thumb" src="' + esc(p.image) + '" alt="" loading="lazy">'
+        ? '<img class="post-thumb" src="' + esc(p.image) + '?v=' + encodeURIComponent(postsGeneratedAt || '') + '" alt="" loading="lazy">'
         : '<div class="post-thumb placeholder">22°</div>';
       return '<article class="post-card" data-no="' + esc(p.no) + '">' + thumb +
         '<div class="post-info">' +
@@ -174,6 +212,8 @@
     listView.hidden = false;
     reviseBox.hidden = true;
     commentInput.value = '';
+    imageBox.hidden = true;
+    imageCommentInput.value = '';
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderList();
   }
@@ -189,12 +229,14 @@
     detailView.hidden = false;
     reviseBox.hidden = true;
     commentInput.value = '';
+    imageBox.hidden = true;
+    imageCommentInput.value = '';
 
     var img = p.image
-      ? '<img class="post-image" src="' + esc(p.image) + '" alt="Картинка к посту">'
+      ? '<img class="post-image" src="' + esc(p.image) + '?v=' + encodeURIComponent(postsGeneratedAt || '') + '" alt="Картинка к посту">'
       : '';
     var text = p.text
-      ? '<div class="post-text">' + esc(p.text) + '</div>'
+      ? '<div class="post-text">' + renderPostText(p.text) + '</div>'
       : '<div class="post-text no-text">Текст ещё не написан. Тема: ' + esc(p.topic) +
         '. Угол: ' + esc(p.angle) + '. Утвердить можно, когда появится текст.</div>';
     detailCard.innerHTML =
@@ -280,6 +322,63 @@
       return;
     }
     sendDecision('revise', comment);
+  }
+
+  // Замена картинки: комментарий уходит на /api/regenerate-image, Worker
+  // ставит посту статус «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ». Кнопка «На переделку»
+  // и её поле не трогаются — это отдельный поток.
+  function onImage() {
+    reviseBox.hidden = true;
+    imageBox.hidden = false;
+    imageCommentInput.focus();
+  }
+
+  function onSendImage() {
+    var comment = imageCommentInput.value.trim();
+    if (!comment) {
+      window.alert('Напишите, что поменять в картинке');
+      imageCommentInput.focus();
+      return;
+    }
+    if (!current || busy) return;
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ post: current.no, file: current.file || '', comment: comment }, null, 2));
+      return;
+    }
+    busy = true;
+    imageBtn.disabled = true;
+    sendImageBtn.disabled = true;
+    fetch(BACKEND_URL + '/api/regenerate-image', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: (mx && mx.initData) || '',
+        post: current.no,
+        file: current.file || '',
+        comment: comment
+      })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        busy = false;
+        imageBtn.disabled = false;
+        sendImageBtn.disabled = false;
+        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        current.status = res.data.status || 'КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ';
+        imageBox.hidden = true;
+        imageCommentInput.value = '';
+        renderCounter();
+        openPost(current.no); // перерисовать карточку с новым статусом
+        showToast('Картинка перегенерируется — обновлю, как будет готова');
+      })
+      .catch(function (err) {
+        busy = false;
+        imageBtn.disabled = false;
+        sendImageBtn.disabled = false;
+        window.alert('Не отправлено: ' + (err && err.message ? err.message : err));
+      });
   }
 
   /* --- Сообщения группы ВК --- */
@@ -500,6 +599,12 @@
   approveBtn.addEventListener('click', onApprove);
   reviseBtn.addEventListener('click', onRevise);
   sendReviseBtn.addEventListener('click', onSendRevise);
+  imageBtn.addEventListener('click', onImage);
+  sendImageBtn.addEventListener('click', onSendImage);
+  cancelImageBtn.addEventListener('click', function () {
+    imageBox.hidden = true;
+    imageCommentInput.value = '';
+  });
   sendReplyBtn.addEventListener('click', onSendReply);
   cancelReviseBtn.addEventListener('click', function () {
     reviseBox.hidden = true;
@@ -521,6 +626,7 @@
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (data) {
         posts = data.posts || [];
+        postsGeneratedAt = data.generated_at || '';
         renderCounter();
         if (tab === 'posts') renderList();
       })

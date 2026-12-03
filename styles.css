@@ -112,6 +112,7 @@ body {
 .st-approved { background: #dcfce7; color: #166534; }
 .st-published { background: #ccfbf1; color: #0f766e; }
 .st-planned { background: transparent; border: 1px solid var(--section-separator); color: var(--hint); }
+.st-regen { background: #ffedd5; color: #9a3412; }
 
 .detail-view { margin-top: 4px; }
 .back-btn {
@@ -126,13 +127,18 @@ body {
 }
 .detail-card h2 { font-size: 19px; margin: 6px 0; }
 .post-text {
-  white-space: pre-wrap;
   word-wrap: break-word;
   font-size: 15px;
   background: var(--secondary-bg);
   border-radius: 12px;
   padding: 12px;
 }
+.post-text p { margin: 0 0 10px; }
+.post-text p:last-child { margin-bottom: 0; }
+.post-text ul { margin: 0 0 10px; padding-left: 20px; }
+.post-text li { margin-bottom: 4px; }
+.post-text strong { font-weight: 700; }
+.post-text em { font-style: italic; }
 .no-text { color: var(--hint); padding: 12px; }
 
 .actions { display: flex; gap: 10px; margin-top: 16px; }

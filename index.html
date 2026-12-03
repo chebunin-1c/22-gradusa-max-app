@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=1">
+<link rel="stylesheet" href="styles.css?v=2">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -40,12 +40,19 @@
     <div class="actions" id="actions">
       <button id="approveBtn" class="btn btn-approve">✅ Утвердить</button>
       <button id="reviseBtn" class="btn btn-revise">↩️ На переделку</button>
+      <button id="imageBtn" class="btn btn-ghost">🖼️ Заменить картинку</button>
     </div>
     <div id="reviseBox" class="revise-box" hidden>
       <label for="commentInput">Что исправить?</label>
       <textarea id="commentInput" rows="4" placeholder="Например: убери второй абзац, добавь про гарантию…"></textarea>
       <button id="sendReviseBtn" class="btn btn-revise">Отправить на переделку</button>
       <button id="cancelReviseBtn" class="btn btn-ghost">Отмена</button>
+    </div>
+    <div id="imageBox" class="revise-box" hidden>
+      <label for="imageCommentInput">Что поменять в картинке?</label>
+      <textarea id="imageCommentInput" rows="4" placeholder="Например: другой фон, Мирон с пультом в руках, вечерний свет…"></textarea>
+      <button id="sendImageBtn" class="btn btn-revise">Отправить на перегенерацию</button>
+      <button id="cancelImageBtn" class="btn btn-ghost">Отмена</button>
     </div>
   </main>
 
@@ -67,6 +74,6 @@
   </footer>
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
