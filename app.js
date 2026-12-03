@@ -52,6 +52,12 @@
   var imageCommentInput = document.getElementById('imageCommentInput');
   var sendImageBtn = document.getElementById('sendImageBtn');
   var cancelImageBtn = document.getElementById('cancelImageBtn');
+  // v6 (интеграция): перегенерация текста черновика через ChatGPT.
+  var regenTextBtn = document.getElementById('regenTextBtn');
+  var regenTextBox = document.getElementById('regenTextBox');
+  var regenTextCommentInput = document.getElementById('regenTextCommentInput');
+  var sendRegenTextBtn = document.getElementById('sendRegenTextBtn');
+  var cancelRegenTextBtn = document.getElementById('cancelRegenTextBtn');
   var backBtn = document.getElementById('backBtn');
   var tabsEl = document.getElementById('tabs');
   var msgBadge = document.getElementById('msgBadge');
@@ -251,6 +257,8 @@
     commentInput.value = '';
     imageBox.hidden = true;
     imageCommentInput.value = '';
+    regenTextBox.hidden = true;
+    regenTextCommentInput.value = '';
     scheduleBox.hidden = true;
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderList();
@@ -269,6 +277,8 @@
     commentInput.value = '';
     imageBox.hidden = true;
     imageCommentInput.value = '';
+    regenTextBox.hidden = true;
+    regenTextCommentInput.value = '';
 
     var img = p.image
       ? '<img class="post-image" src="' + esc(p.image) + '?v=' + encodeURIComponent(postsGeneratedAt || '') + '" alt="Картинка к посту">'
@@ -285,6 +295,10 @@
     var hasText = !!p.text;
     approveBtn.disabled = !hasText;
     reviseBtn.disabled = !hasText;
+    // Перегенерация текста — только для черновиков (ЧЕРНОВИК / НА ПРОВЕРКЕ):
+    // утверждённый/запланированный/опубликованный пост молча не менять.
+    regenTextBtn.disabled = !hasText ||
+      (p.status !== 'ЧЕРНОВИК' && p.status !== 'НА ПРОВЕРКЕ');
     fillScheduleBox(p);
     if (mx && mx.BackButton) mx.BackButton.show();
     window.scrollTo(0, 0);
@@ -572,6 +586,62 @@
         busy = false;
         imageBtn.disabled = false;
         sendImageBtn.disabled = false;
+        window.alert('Не отправлено: ' + (err && err.message ? err.message : err));
+      });
+  }
+
+  // v6: перегенерация ТЕКСТА черновика через ChatGPT (конструктор).
+  // Комментарий уходит на /api/constructor-regen-text, обработчик очереди
+  // переписывает только тело поста; статус не меняется. Кнопка видна только
+  // для черновиков (см. openPost) — утверждённый текст молча не меняем.
+  function onRegenText() {
+    reviseBox.hidden = true;
+    imageBox.hidden = true;
+    regenTextBox.hidden = false;
+    regenTextCommentInput.focus();
+  }
+
+  function onSendRegenText() {
+    var comment = regenTextCommentInput.value.trim();
+    if (!comment) {
+      window.alert('Напишите, что исправить в тексте');
+      regenTextCommentInput.focus();
+      return;
+    }
+    if (!current || busy) return;
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ post: current.no, file: current.file || '', comment: comment }, null, 2));
+      return;
+    }
+    busy = true;
+    regenTextBtn.disabled = true;
+    sendRegenTextBtn.disabled = true;
+    fetch(BACKEND_URL + '/api/constructor-regen-text', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        initData: (mx && mx.initData) || '',
+        post: current.no,
+        file: current.file || '',
+        comment: comment
+      })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        busy = false;
+        regenTextBtn.disabled = false;
+        sendRegenTextBtn.disabled = false;
+        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        regenTextBox.hidden = true;
+        regenTextCommentInput.value = '';
+        showToast('Текст перегенерируется — обновлю, как будет готов');
+      })
+      .catch(function (err) {
+        busy = false;
+        regenTextBtn.disabled = false;
+        sendRegenTextBtn.disabled = false;
         window.alert('Не отправлено: ' + (err && err.message ? err.message : err));
       });
   }
@@ -1004,6 +1074,12 @@
   sendReviseBtn.addEventListener('click', onSendRevise);
   imageBtn.addEventListener('click', onImage);
   sendImageBtn.addEventListener('click', onSendImage);
+  regenTextBtn.addEventListener('click', onRegenText);
+  sendRegenTextBtn.addEventListener('click', onSendRegenText);
+  cancelRegenTextBtn.addEventListener('click', function () {
+    regenTextBox.hidden = true;
+    regenTextCommentInput.value = '';
+  });
   scheduleBtn.addEventListener('click', onSchedule);
   unscheduleBtn.addEventListener('click', onUnschedule);
   publishNowBtn.addEventListener('click', onPublishNow);

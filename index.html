@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -42,6 +42,7 @@
       <button id="approveBtn" class="btn btn-approve">✅ Утвердить</button>
       <button id="reviseBtn" class="btn btn-revise">↩️ На переделку</button>
       <button id="imageBtn" class="btn btn-ghost">🖼️ Заменить картинку</button>
+      <button id="regenTextBtn" class="btn btn-ghost">↻ Перегенерировать текст</button>
     </div>
     <div id="reviseBox" class="revise-box" hidden>
       <label for="commentInput">Что исправить?</label>
@@ -55,6 +56,12 @@
       <button id="sendImageBtn" class="btn btn-revise">Отправить на перегенерацию</button>
       <button id="cancelImageBtn" class="btn btn-ghost">Отмена</button>
     </div>
+    <div id="regenTextBox" class="revise-box" hidden>
+      <label for="regenTextCommentInput">Что исправить в тексте?</label>
+      <textarea id="regenTextCommentInput" rows="4" placeholder="Например: короче, добавь про гарантию, другой хук…"></textarea>
+      <button id="sendRegenTextBtn" class="btn btn-revise">Отправить на перегенерацию</button>
+      <button id="cancelRegenTextBtn" class="btn btn-ghost">Отмена</button>
+    </div>
     <div id="scheduleBox" class="schedule-box" hidden>
       <div class="schedule-title">📅 Публикация по расписанию</div>
       <div class="schedule-row">
@@ -63,8 +70,9 @@
       </div>
       <div class="schedule-nets">
         <label><input type="checkbox" id="schedVk" checked> ВК</label>
-        <!-- Instagram: пока disabled — «требует подключения». Вердикт агента D
-             (ночная смена 2026-12-03) ещё не подтверждён. Чтобы включить:
+        <!-- Instagram: disabled — «требует подключения». Проверено агентом D
+             (ночная смена 2026-12-03): аккаунт Instagram не подключён
+             (instagram-cli accounts → []). Чтобы включить после подключения:
              убрать disabled у чекбокса ниже и убрать пометку. -->
         <label class="net-disabled"><input type="checkbox" id="schedIg" disabled> Instagram <span class="net-note">требует подключения</span></label>
       </div>
@@ -126,6 +134,6 @@
   </footer>
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
