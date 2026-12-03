@@ -14,7 +14,10 @@
   'use strict';
 
   var mx = (window.WebApp) ? window.WebApp : null;
-  var DEMO = !mx;
+  // Библиотека max-web-app.js определяет window.WebApp даже вне клиента
+  // MAX (проверено: в обычном браузере объект есть, но initData пустой),
+  // поэтому признак демо-режима — пустой initData, а не отсутствие объекта.
+  var DEMO = !(mx && mx.initData);
   // Базовый адрес бэкенда (Cloudflare Worker, без /api/...). Тот же, что
   // у Telegram-версии: посты из KV, сообщения — живыми из VK через Worker.
   var BACKEND_URL = 'https://gradusa22-messages.gradusa22.workers.dev';
@@ -121,7 +124,7 @@
   }
 
   function initMax() {
-    if (!mx) {
+    if (DEMO) {
       demoNote.hidden = false;
       return;
     }
