@@ -59,6 +59,12 @@
   var msgBackBtn = document.getElementById('msgBackBtn');
   var replyInput = document.getElementById('replyInput');
   var sendReplyBtn = document.getElementById('sendReplyBtn');
+  var draftReplyBtn = document.getElementById('draftReplyBtn');
+  var draftBox = document.getElementById('draftBox');
+  var draftCommentInput = document.getElementById('draftCommentInput');
+  var sendDraftBtn = document.getElementById('sendDraftBtn');
+  var cancelDraftBtn = document.getElementById('cancelDraftBtn');
+  var draftBusy = false; // идёт генерация черновика — повторные нажатия блокируются
   var toastEl = document.getElementById('toast');
   var toastTimer = null;
 
@@ -410,6 +416,8 @@
     msgDetailView.hidden = true;
     msgListView.hidden = false;
     replyInput.value = '';
+    draftBox.hidden = true;
+    draftCommentInput.value = '';
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderMsgList();
   }
@@ -424,6 +432,8 @@
     msgListView.hidden = true;
     msgDetailView.hidden = false;
     replyInput.value = '';
+    draftBox.hidden = true;
+    draftCommentInput.value = '';
 
     msgDetailCard.innerHTML =
       '<div class="post-meta">' + esc(fmtTime(c.last_date)) + '</div>' +
@@ -532,6 +542,90 @@
       });
   }
 
+  /* --- ИИ-черновик ответа (POST /api/draft-reply на Worker).
+     Черновик только падает в поле ответа — его можно править руками.
+     В ВК ничего не уходит, пока менеджер не нажмёт «Отправить». */
+  function requestDraft(comment, prevDraft) {
+    return fetch(BACKEND_URL + '/api/draft-reply', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Max-Init-Data': (mx && mx.initData) || '' },
+      body: JSON.stringify({
+        peer_id: currentConv.peer_id,
+        comment: comment || '',
+        prev_draft: prevDraft || ''
+      })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data.ok || !res.data.draft) {
+          throw new Error(res.data.error || ('HTTP ' + res.status));
+        }
+        return res.data.draft;
+      });
+  }
+
+  function onDraftReply() {
+    if (!currentConv || draftBusy) return;
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ peer_id: currentConv.peer_id }, null, 2));
+      return;
+    }
+    draftBusy = true;
+    draftReplyBtn.disabled = true;
+    draftReplyBtn.textContent = 'Генерация…';
+    requestDraft('', '')
+      .then(function (draft) {
+        replyInput.value = draft;
+        draftBox.hidden = false;
+        draftCommentInput.value = '';
+        replyInput.focus();
+        showToast('Черновик готов — проверьте и отправьте');
+      })
+      .catch(function (err) {
+        window.alert('Не сгенерировалось: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () {
+        draftBusy = false;
+        draftReplyBtn.disabled = false;
+        draftReplyBtn.textContent = '✨ Сгенерировать ответ';
+      });
+  }
+
+  function onRegenDraft() {
+    if (!currentConv || draftBusy) return;
+    var comment = draftCommentInput.value.trim();
+    if (!comment) {
+      window.alert('Напишите, что исправить в ответе.');
+      draftCommentInput.focus();
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ peer_id: currentConv.peer_id, comment: comment, prev_draft: replyInput.value.trim() }, null, 2));
+      return;
+    }
+    draftBusy = true;
+    sendDraftBtn.disabled = true;
+    sendDraftBtn.textContent = 'Генерация…';
+    requestDraft(comment, replyInput.value.trim())
+      .then(function (draft) {
+        replyInput.value = draft;
+        draftCommentInput.value = '';
+        replyInput.focus();
+        showToast('Черновик обновлён — проверьте и отправьте');
+      })
+      .catch(function (err) {
+        window.alert('Не сгенерировалось: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () {
+        draftBusy = false;
+        sendDraftBtn.disabled = false;
+        sendDraftBtn.textContent = '↻ Перегенерировать';
+      });
+  }
+
   /* --- Вкладки --- */
 
   function showTab(name) {
@@ -591,6 +685,12 @@
     imageCommentInput.value = '';
   });
   sendReplyBtn.addEventListener('click', onSendReply);
+  draftReplyBtn.addEventListener('click', onDraftReply);
+  sendDraftBtn.addEventListener('click', onRegenDraft);
+  cancelDraftBtn.addEventListener('click', function () {
+    draftBox.hidden = true;
+    draftCommentInput.value = '';
+  });
   cancelReviseBtn.addEventListener('click', function () {
     reviseBox.hidden = true;
     commentInput.value = '';

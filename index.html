@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -65,6 +65,13 @@
     <div class="reply-box">
       <label for="replyInput">Ответить</label>
       <textarea id="replyInput" rows="3" placeholder="Напишите ответ — уйдёт в ВК от имени группы…"></textarea>
+      <button id="draftReplyBtn" class="btn btn-ghost">✨ Сгенерировать ответ</button>
+      <div id="draftBox" class="revise-box" hidden>
+        <label for="draftCommentInput">Что исправить в ответе?</label>
+        <textarea id="draftCommentInput" rows="3" placeholder="Например: короче, пригласи на замер, извинись за задержку…"></textarea>
+        <button id="sendDraftBtn" class="btn btn-revise">↻ Перегенерировать</button>
+        <button id="cancelDraftBtn" class="btn btn-ghost">Отмена</button>
+      </div>
       <button id="sendReplyBtn" class="btn btn-approve">Отправить</button>
     </div>
   </main>
@@ -74,6 +81,6 @@
   </footer>
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
