@@ -78,35 +78,20 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  // Рендер текста поста: сначала экранируем HTML, затем — только то
-  // подмножество Markdown, что реально есть в постах: **жирный**,
-  // *курсив*, пустая строка = новый абзац, строки «- пункт» = список,
-  // одиночный перенос внутри абзаца = <br>. Никаких других тегов.
-  function renderPostText(text) {
-    var html = esc(text);
-    html = html.replace(/\*\*([^\*\n]+?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/(^|[\s(>])\*([^\*\n]+?)\*/g, '$1<em>$2</em>');
-    var blocks = html.split(/\n\s*\n/);
-    var out = [];
-    for (var i = 0; i < blocks.length; i++) {
-      var block = blocks[i].replace(/^\s+|\s+$/g, '');
-      if (!block) continue;
-      var lines = block.split('\n');
-      var isList = true;
-      for (var j = 0; j < lines.length; j++) {
-        if (lines[j].indexOf('- ') !== 0) { isList = false; break; }
-      }
-      if (isList) {
-        var items = [];
-        for (var k = 0; k < lines.length; k++) {
-          items.push('<li>' + lines[k].slice(2) + '</li>');
-        }
-        out.push('<ul>' + items.join('') + '</ul>');
-      } else {
-        out.push('<p>' + block.replace(/\n/g, '<br>') + '</p>');
-      }
-    }
-    return out.join('');
+  // Чистый текст для ВК: стена ВК не рендерит Markdown, поэтому маркеры
+  // снимаем, а не прячем в теги <strong>/<em>. Зеркало extract_body из
+  // tools/vk-publish.py (тот же порядок, тот же эффект): убрать все "**"
+  // и "__", снять одиночный курсив *...* / _..._ только вокруг слов
+  // (маркеры внутри слов/чисел не трогаем), trim(). Без lookbehind:
+  // предшественник — (^|[^слово]) с сохранением через $1, lookahead
+  // (?![слово]) в JS есть везде. Класс «слово» — как \w в Python
+  // (Unicode): латиница + кириллица + цифры + _.
+  function stripMarkdownForVK(text) {
+    var s = String(text == null ? '' : text);
+    s = s.split('**').join('').split('__').join('');
+    s = s.replace(/(^|[^A-Za-z0-9_\u0400-\u04FF])\*([^\*\n]+?)\*(?![A-Za-z0-9_\u0400-\u04FF])/g, '$1$2');
+    s = s.replace(/(^|[^A-Za-z0-9_\u0400-\u04FF])_([^_\n]+?)_(?![A-Za-z0-9_\u0400-\u04FF])/g, '$1$2');
+    return s.replace(/^\s+|\s+$/g, '');
   }
 
   // Лоадер вместо пустого экрана, пока идёт запрос.
@@ -236,7 +221,7 @@
       ? '<img class="post-image" src="' + esc(p.image) + '?v=' + encodeURIComponent(postsGeneratedAt || '') + '" alt="Картинка к посту">'
       : '';
     var text = p.text
-      ? '<div class="post-text">' + renderPostText(p.text) + '</div>'
+      ? '<div class="post-text">' + esc(stripMarkdownForVK(p.text)) + '</div>'
       : '<div class="post-text no-text">Текст ещё не написан. Тема: ' + esc(p.topic) +
         '. Угол: ' + esc(p.angle) + '. Утвердить можно, когда появится текст.</div>';
     detailCard.innerHTML =
