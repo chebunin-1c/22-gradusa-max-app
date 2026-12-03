@@ -166,6 +166,45 @@ body {
 }
 .revise-box .btn { width: 100%; margin-top: 8px; }
 
+/* v5: строка расписания под бейджем ЗАПЛАНИРОВАН в списке постов. */
+.post-planned { color: var(--hint); font-size: 13px; margin-top: 4px; }
+
+/* v5: блок расписания в карточке поста. */
+.schedule-box {
+  margin-top: 16px;
+  background: var(--secondary-bg);
+  border-radius: 12px;
+  padding: 12px;
+}
+.schedule-title { font-weight: 600; margin-bottom: 8px; }
+.schedule-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.schedule-row label { font-size: 13px; color: var(--hint); }
+.schedule-row input {
+  display: block;
+  margin-top: 4px;
+  border: 1px solid var(--section-separator);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+}
+.schedule-nets { display: flex; gap: 16px; flex-wrap: wrap; margin: 12px 0 4px; font-size: 15px; }
+.schedule-nets label { cursor: pointer; }
+.net-disabled { color: var(--hint); cursor: not-allowed; }
+.net-note { font-size: 12px; }
+.schedule-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.schedule-actions .btn { flex: 1 1 140px; }
+
+/* v5: вкладка «Создать» (конструктор контента). */
+.create-hint { color: var(--hint); font-size: 14px; margin: 4px 0 8px; }
+.ctor-count { color: var(--hint); font-size: 13px; margin-top: 4px; }
+.ctor-nets { margin: 14px 0 4px; }
+.ctor-previews { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.ctor-thumb { width: 72px; height: 72px; border-radius: 10px; object-fit: cover; }
+.ctor-create-btn { width: 100%; margin-top: 16px; }
+
 .app-footer { margin-top: 22px; color: var(--hint); font-size: 13px; }
 .empty { color: var(--hint); text-align: center; padding: 24px 0; }
 

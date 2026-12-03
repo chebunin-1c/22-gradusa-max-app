@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -23,6 +23,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="posts" class="tab active">📋 Посты</button>
     <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
+    <button data-tab="create" class="tab">➕ Создать</button>
   </nav>
 
   <nav class="filters" id="filters">
@@ -54,6 +55,50 @@
       <button id="sendImageBtn" class="btn btn-revise">Отправить на перегенерацию</button>
       <button id="cancelImageBtn" class="btn btn-ghost">Отмена</button>
     </div>
+    <div id="scheduleBox" class="schedule-box" hidden>
+      <div class="schedule-title">📅 Публикация по расписанию</div>
+      <div class="schedule-row">
+        <label>Дата <input type="date" id="schedDate"></label>
+        <label>Время <input type="time" id="schedTime"></label>
+      </div>
+      <div class="schedule-nets">
+        <label><input type="checkbox" id="schedVk" checked> ВК</label>
+        <!-- Instagram: пока disabled — «требует подключения». Вердикт агента D
+             (ночная смена 2026-12-03) ещё не подтверждён. Чтобы включить:
+             убрать disabled у чекбокса ниже и убрать пометку. -->
+        <label class="net-disabled"><input type="checkbox" id="schedIg" disabled> Instagram <span class="net-note">требует подключения</span></label>
+      </div>
+      <div class="schedule-actions">
+        <button id="scheduleBtn" class="btn btn-approve">Запланировать</button>
+        <button id="unscheduleBtn" class="btn btn-ghost">Снять расписание</button>
+        <button id="publishNowBtn" class="btn btn-revise">🚀 Выложить сейчас</button>
+      </div>
+    </div>
+  </main>
+
+  <main id="createView" class="detail-view" hidden>
+    <h2>➕ Создать пост</h2>
+    <p class="create-hint">Опишите тему или сценарий — текст и картинку сгенерирует ChatGPT, черновик появится в списке постов.</p>
+    <div class="revise-box">
+      <label for="ctorTopic">Тема / сценарий</label>
+      <textarea id="ctorTopic" rows="5" placeholder="Например: Мирон объясняет, почему кондиционер лучше ставить весной, пока нет очередей…" maxlength="2000"></textarea>
+      <div class="ctor-count"><span id="ctorTopicCount">0</span>/2000 (минимум 10 знаков)</div>
+    </div>
+    <div class="schedule-nets ctor-nets">
+      <label><input type="checkbox" id="ctorVk" checked> ВК</label>
+      <!-- Instagram: пока disabled — «требует подключения». Вердикт агента D
+           (ночная смена 2026-12-03) ещё не подтверждён. Чтобы включить:
+           убрать disabled у чекбокса ниже и убирать пометку. -->
+      <label class="net-disabled"><input type="checkbox" id="ctorIg" disabled> Instagram <span class="net-note">требует подключения</span></label>
+    </div>
+    <div class="revise-box">
+      <label for="ctorFiles">Картинки-референсы (до 10)</label>
+      <input type="file" id="ctorFiles" multiple accept="image/*">
+      <div class="ctor-count"><span id="ctorRefCount">0</span>/10</div>
+      <div id="ctorPreviews" class="ctor-previews"></div>
+      <button id="ctorClearRefsBtn" class="btn btn-ghost" hidden>Убрать референсы</button>
+    </div>
+    <button id="ctorCreateBtn" class="btn btn-approve ctor-create-btn">Создать черновик</button>
   </main>
 
   <main id="msgListView" class="list-view" hidden></main>
@@ -81,6 +126,6 @@
   </footer>
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

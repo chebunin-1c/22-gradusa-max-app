@@ -1,5 +1,8 @@
 /* Mini App «22 градуса» (MAX) — управление контентом: посты + сообщения группы ВК.
    Порт с Telegram-версии (telegram-app/app.js) на MAX Bridge (dev.max.ru).
+   v5 (2026-12-03, ночная смена): вкладка «➕ Создать» (конструктор контента,
+   POST /api/constructor-create) + блок расписания в карточке поста
+   (POST /api/schedule, /api/unschedule, /api/publish-now).
    Данные: только через Cloudflare Worker (GET /api/posts, /api/messages,
    /api/messages?peer_id=). Статичного posts.json в репозитории НЕТ —
    черновики нельзя светить публично (требование Юрия).
@@ -67,6 +70,28 @@
   var draftBusy = false; // идёт генерация черновика — повторные нажатия блокируются
   var toastEl = document.getElementById('toast');
   var toastTimer = null;
+  // v5: блок расписания в карточке поста.
+  var scheduleBox = document.getElementById('scheduleBox');
+  var schedDate = document.getElementById('schedDate');
+  var schedTime = document.getElementById('schedTime');
+  var schedVk = document.getElementById('schedVk');
+  var schedIg = document.getElementById('schedIg');
+  var scheduleBtn = document.getElementById('scheduleBtn');
+  var unscheduleBtn = document.getElementById('unscheduleBtn');
+  var publishNowBtn = document.getElementById('publishNowBtn');
+  // v5: вкладка «Создать» (конструктор контента).
+  var createView = document.getElementById('createView');
+  var ctorTopic = document.getElementById('ctorTopic');
+  var ctorTopicCount = document.getElementById('ctorTopicCount');
+  var ctorVk = document.getElementById('ctorVk');
+  var ctorIg = document.getElementById('ctorIg');
+  var ctorFiles = document.getElementById('ctorFiles');
+  var ctorRefCount = document.getElementById('ctorRefCount');
+  var ctorPreviews = document.getElementById('ctorPreviews');
+  var ctorClearRefsBtn = document.getElementById('ctorClearRefsBtn');
+  var ctorCreateBtn = document.getElementById('ctorCreateBtn');
+  var ctorRefs = []; // data URL (JPEG ≤1024 px, q0.8) референсов, до 10
+  var ctorBusy = false;
 
   var BADGE_CLASS = {
     'ЧЕРНОВИК': 'st-draft',
@@ -117,6 +142,26 @@
   function badge(status) {
     var cls = BADGE_CLASS[status] || 'st-planned';
     return '<span class="badge ' + cls + '">' + esc(status) + '</span>';
+  }
+
+  // v5: строка расписания под бейджем ЗАПЛАНИРОВАН: «📅 04.12 09:00 • ВК».
+  // Читается защитно: нет publish_at/publish_to — строка не показывается.
+  function plannedLine(p) {
+    if (p.status !== 'ЗАПЛАНИРОВАН' || !p.publish_at) return '';
+    var d = new Date(p.publish_at);
+    if (isNaN(d.getTime())) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var nets = (p.publish_to && p.publish_to.length ? p.publish_to : ['vk']).map(function (n) {
+      return n === 'instagram' ? 'Instagram' : 'ВК';
+    }).join(', ');
+    return '<div class="post-planned">📅 ' + pad(d.getDate()) + '.' + pad(d.getMonth() + 1) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' • ' + esc(nets) + '</div>';
+  }
+
+  function netNames(networks) {
+    return (networks || []).map(function (n) {
+      return n === 'instagram' ? 'Instagram' : 'ВК';
+    }).join(', ');
   }
 
   function groupOf(status) {
@@ -189,7 +234,7 @@
         '<div class="post-title">№ ' + esc(p.no) + ' — ' + esc(p.title) + '</div>' +
         '<div class="post-meta">Неделя ' + p.week + ', ' + esc(p.day) + ' • ' + esc(p.rubric) + '</div>' +
         (p.hook ? '<div class="post-hook">«' + esc(p.hook) + '»</div>' : '') +
-        badge(p.status) +
+        badge(p.status) + plannedLine(p) +
         '</div></article>';
     }).join('');
     Array.prototype.forEach.call(listView.querySelectorAll('.post-card'), function (card) {
@@ -200,11 +245,13 @@
   function showList() {
     current = null;
     detailView.hidden = true;
+    createView.hidden = true;
     listView.hidden = false;
     reviseBox.hidden = true;
     commentInput.value = '';
     imageBox.hidden = true;
     imageCommentInput.value = '';
+    scheduleBox.hidden = true;
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderList();
   }
@@ -238,8 +285,165 @@
     var hasText = !!p.text;
     approveBtn.disabled = !hasText;
     reviseBtn.disabled = !hasText;
+    fillScheduleBox(p);
     if (mx && mx.BackButton) mx.BackButton.show();
     window.scrollTo(0, 0);
+  }
+
+  // v5: блок расписания в карточке поста. Показывается только для
+  // УТВЕРЖДЁН / ЗАПЛАНИРОВАН. По умолчанию — завтра 09:00 (Иркутск);
+  // если расписание уже есть — подставляем его дату/время и сети.
+  function defaultSchedule() {
+    var d = new Date();
+    d.setDate(d.getDate() + 1);
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return {
+      date: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+      time: '09:00'
+    };
+  }
+
+  function fillScheduleBox(p) {
+    var show = (p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН');
+    scheduleBox.hidden = !show;
+    if (!show) return;
+    var def = defaultSchedule();
+    var dateVal = def.date;
+    var timeVal = def.time;
+    if (p.publish_at) {
+      var d = new Date(p.publish_at);
+      if (!isNaN(d.getTime())) {
+        var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+        dateVal = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        timeVal = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      }
+    }
+    schedDate.value = dateVal;
+    schedTime.value = timeVal;
+    var nets = (p.publish_to && p.publish_to.length) ? p.publish_to : ['vk'];
+    schedVk.checked = nets.indexOf('vk') !== -1;
+    schedIg.checked = nets.indexOf('instagram') !== -1;
+    scheduleBtn.hidden = (p.status !== 'УТВЕРЖДЁН');
+    unscheduleBtn.hidden = (p.status !== 'ЗАПЛАНИРОВАН');
+    publishNowBtn.hidden = !(p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН');
+  }
+
+  function selectedNetworks(vkBox, igBox) {
+    var nets = [];
+    if (vkBox.checked) nets.push('vk');
+    if (igBox.checked) nets.push('instagram');
+    return nets;
+  }
+
+  // v5: общий POST на Worker с initData в теле (как /api/decisions).
+  // Возвращает {status, data}; при data.ok === false бросает Error.
+  function postToWorker(path, payload) {
+    payload.initData = (mx && mx.initData) || '';
+    return fetch(BACKEND_URL + path, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        return res.data;
+      });
+  }
+
+  function onSchedule() {
+    if (!current || busy) return;
+    var dateVal = schedDate.value;
+    var timeVal = schedTime.value || '09:00';
+    if (!dateVal) {
+      window.alert('Выберите дату публикации.');
+      return;
+    }
+    var networks = selectedNetworks(schedVk, schedIg);
+    if (!networks.length) {
+      window.alert('Выберите хотя бы одну соцсеть.');
+      return;
+    }
+    // ISO с явным смещением +08:00 (Иркутск), как в контракте (§2.2 плана).
+    var publishAt = dateVal + 'T' + timeVal + ':00+08:00';
+    if (isNaN(Date.parse(publishAt)) || Date.parse(publishAt) <= Date.now()) {
+      window.alert('Дата и время должны быть в будущем.');
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ post: current.no, file: current.file || '', publish_at: publishAt, networks: networks }, null, 2));
+      return;
+    }
+    busy = true;
+    scheduleBtn.disabled = true;
+    postToWorker('/api/schedule', {
+      post: current.no, file: current.file || '',
+      publish_at: publishAt, networks: networks
+    })
+      .then(function (data) {
+        current.status = data.status || 'ЗАПЛАНИРОВАН';
+        current.publish_at = publishAt;
+        current.publish_to = networks;
+        renderCounter();
+        openPost(current.no);
+        showToast('Пост № ' + current.no + ' запланирован: ' +
+          schedDate.value.split('-').reverse().join('.') + ' ' + timeVal +
+          ' • ' + netNames(networks));
+      })
+      .catch(function (err) {
+        window.alert('Не запланировано: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () { busy = false; scheduleBtn.disabled = false; });
+  }
+
+  function onUnschedule() {
+    if (!current || busy) return;
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ post: current.no, file: current.file || '' }, null, 2));
+      return;
+    }
+    busy = true;
+    unscheduleBtn.disabled = true;
+    postToWorker('/api/unschedule', { post: current.no, file: current.file || '' })
+      .then(function (data) {
+        current.status = data.status || 'УТВЕРЖДЁН';
+        current.publish_at = null;
+        current.publish_to = ['vk'];
+        renderCounter();
+        openPost(current.no);
+        showToast('Расписание поста № ' + current.no + ' снято');
+      })
+      .catch(function (err) {
+        window.alert('Не снято: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () { busy = false; unscheduleBtn.disabled = false; });
+  }
+
+  function onPublishNow() {
+    if (!current || busy) return;
+    if (!window.confirm('Выложить пост № ' + current.no + ' «' + current.title + '» в ВК прямо сейчас?')) return;
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ post: current.no, file: current.file || '' }, null, 2));
+      return;
+    }
+    busy = true;
+    publishNowBtn.disabled = true;
+    postToWorker('/api/publish-now', { post: current.no, file: current.file || '' })
+      .then(function () {
+        current.status = 'УТВЕРЖДЁН';
+        current.publish_at = null;
+        renderCounter();
+        openPost(current.no);
+        showToast('Пост № ' + current.no + ' отправлен на публикацию');
+      })
+      .catch(function (err) {
+        window.alert('Не отправлено: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () { busy = false; publishNowBtn.disabled = false; });
   }
 
   // Решения — fetch POST на Worker (в MAX нет sendData и события web_app_data
@@ -637,12 +841,21 @@
       filtersEl.hidden = true;
       listView.hidden = true;
       detailView.hidden = true;
+      createView.hidden = true;
       msgListView.hidden = false;
       msgDetailView.hidden = true;
       // Сообщения грузятся лениво — только когда вкладка открыта впервые,
       // чтобы старт приложения не ждал медленный VK.
       if (!messagesLoaded) loadMessages();
       else showMsgList();
+    } else if (name === 'create') {
+      filtersEl.hidden = true;
+      listView.hidden = true;
+      detailView.hidden = true;
+      msgListView.hidden = true;
+      msgDetailView.hidden = true;
+      createView.hidden = false;
+      if (mx && mx.BackButton) mx.BackButton.hide();
     } else {
       filtersEl.hidden = false;
       msgListView.hidden = true;
@@ -652,8 +865,119 @@
     window.scrollTo(0, 0);
   }
 
+  /* --- v5: конструктор контента («➕ Создать»).
+     Тема/сценарий 10..2000 знаков, сети (ВК; Instagram — disabled,
+     «требует подключения», см. комментарий в index.html), до 10
+     картинок-референсов: даунскейл на canvas до 1024 px, JPEG q0.8,
+     превью + счётчик n/10. Кнопка → POST /api/constructor-create
+     (initData в теле, как /api/decisions). */
+
+  function renderCtorRefs() {
+    ctorRefCount.textContent = String(ctorRefs.length);
+    ctorPreviews.innerHTML = ctorRefs.map(function (src, i) {
+      return '<img class="ctor-thumb" src="' + src + '" alt="Референс ' + (i + 1) + '">';
+    }).join('');
+    ctorClearRefsBtn.hidden = !ctorRefs.length;
+  }
+
+  function downscaleImage(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var maxSide = 1024;
+          var scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          var w = Math.max(1, Math.round(img.width * scale));
+          var h = Math.max(1, Math.round(img.height * scale));
+          var canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.onerror = function () { reject(new Error('не читается картинка: ' + file.name)); };
+        img.src = reader.result;
+      };
+      reader.onerror = function () { reject(new Error('не читается файл: ' + file.name)); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function onCtorFiles() {
+    var files = Array.prototype.slice.call(ctorFiles.files || []);
+    if (!files.length) return;
+    var room = 10 - ctorRefs.length;
+    if (room <= 0) {
+      window.alert('Уже 10 референсов — больше нельзя.');
+      ctorFiles.value = '';
+      return;
+    }
+    if (files.length > room) {
+      window.alert('Влезет только ' + room + ' из ' + files.length + ' — возьму первые ' + room + '.');
+      files = files.slice(0, room);
+    }
+    ctorFiles.value = '';
+    var chain = Promise.resolve();
+    files.forEach(function (f) {
+      chain = chain.then(function () { return downscaleImage(f); })
+        .then(function (dataUrl) { ctorRefs.push(dataUrl); renderCtorRefs(); });
+    });
+    chain.catch(function (err) {
+      window.alert('Референс не добавился: ' + (err && err.message ? err.message : err));
+    });
+  }
+
+  function onCtorCreate() {
+    if (ctorBusy) return;
+    var topic = ctorTopic.value.trim();
+    if (topic.length < 10) {
+      window.alert('Опишите тему подробнее — минимум 10 знаков.');
+      ctorTopic.focus();
+      return;
+    }
+    if (topic.length > 2000) {
+      window.alert('Тема слишком длинная — до 2000 знаков.');
+      return;
+    }
+    var networks = selectedNetworks(ctorVk, ctorIg);
+    if (!networks.length) {
+      window.alert('Выберите хотя бы одну соцсеть.');
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ topic: topic.slice(0, 120), networks: networks, refs: ctorRefs.length + ' шт.' }, null, 2));
+      return;
+    }
+    ctorBusy = true;
+    ctorCreateBtn.disabled = true;
+    ctorCreateBtn.textContent = 'Отправка…';
+    postToWorker('/api/constructor-create', {
+      topic: topic, networks: networks, refs: ctorRefs
+    })
+      .then(function (data) {
+        showToast('Принял, генерирую черновик…');
+        ctorTopic.value = '';
+        ctorTopicCount.textContent = '0';
+        ctorRefs = [];
+        renderCtorRefs();
+        showTab('posts');
+        loadPosts();
+      })
+      .catch(function (err) {
+        window.alert('Не создано: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () {
+        ctorBusy = false;
+        ctorCreateBtn.disabled = false;
+        ctorCreateBtn.textContent = 'Создать черновик';
+      });
+  }
+
   function goBack() {
     if (tab === 'messages') showMsgList();
+    else if (tab === 'create') showTab('posts');
     else showList();
   }
 
@@ -680,6 +1004,18 @@
   sendReviseBtn.addEventListener('click', onSendRevise);
   imageBtn.addEventListener('click', onImage);
   sendImageBtn.addEventListener('click', onSendImage);
+  scheduleBtn.addEventListener('click', onSchedule);
+  unscheduleBtn.addEventListener('click', onUnschedule);
+  publishNowBtn.addEventListener('click', onPublishNow);
+  ctorTopic.addEventListener('input', function () {
+    ctorTopicCount.textContent = String(ctorTopic.value.length);
+  });
+  ctorFiles.addEventListener('change', onCtorFiles);
+  ctorClearRefsBtn.addEventListener('click', function () {
+    ctorRefs = [];
+    renderCtorRefs();
+  });
+  ctorCreateBtn.addEventListener('click', onCtorCreate);
   cancelImageBtn.addEventListener('click', function () {
     imageBox.hidden = true;
     imageCommentInput.value = '';
