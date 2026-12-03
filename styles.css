@@ -1,0 +1,279 @@
+/* Mini App «22 градуса» (MAX) — согласование постов.
+   В MAX нет themeParams — цвета свои, нейтральные, в фирменных тонах
+   «22 градуса» (#FF3C2E / #0097EF / #161815). */
+
+:root {
+  --bg: #ffffff;
+  --secondary-bg: #f4f4f5;
+  --text: #1c1c1e;
+  --hint: #8e8e93;
+  --link: #0097ef;
+  --button: #0097ef;
+  --button-text: #ffffff;
+  --destructive: #ff3b30;
+  --section-separator: #e5e5ea;
+}
+
+* { box-sizing: border-box; }
+
+/* Атрибут hidden должен прятать элемент всегда: без этого правила
+   display:flex у .list-view перебивает hidden, и вкладки не переключаются
+   (посты остаются видны на вкладке «Сообщения»). */
+[hidden] { display: none !important; }
+
+/* Лоадер: крутящийся круг + текст. Показывается, пока грузятся посты
+   или сообщения, чтобы не было пустого экрана без обратной связи. */
+.loader { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 28px 0; color: var(--hint); }
+.loader .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--section-separator); border-top-color: var(--button); animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+#app { max-width: 640px; margin: 0 auto; padding: 12px 14px 28px; }
+
+.app-header h1 { font-size: 21px; margin: 4px 0 2px; }
+.subtitle { color: var(--hint); margin: 0 0 4px; font-size: 14px; }
+.counter { font-weight: 600; margin: 6px 0 0; font-size: 14px; }
+
+.demo-note {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff3cd;
+  color: #664d03;
+  font-size: 13px;
+}
+
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+
+.chip {
+  border: 1px solid var(--section-separator);
+  background: var(--secondary-bg);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 7px 13px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.chip.active { background: var(--button); color: var(--button-text); border-color: var(--button); }
+
+.list-view { display: flex; flex-direction: column; gap: 10px; }
+
+.post-card {
+  display: flex;
+  gap: 12px;
+  background: var(--secondary-bg);
+  border-radius: 14px;
+  padding: 10px;
+  cursor: pointer;
+  align-items: flex-start;
+}
+.post-card:active { opacity: 0.7; }
+
+.post-thumb {
+  width: 72px;
+  height: 72px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: #d9d9d9;
+  flex-shrink: 0;
+}
+.post-thumb.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  color: var(--hint);
+}
+
+.post-info { min-width: 0; flex: 1; }
+.post-title { font-weight: 600; font-size: 15px; }
+.post-meta { color: var(--hint); font-size: 13px; margin-top: 2px; }
+.post-hook { color: var(--text); font-size: 13px; margin-top: 4px; opacity: 0.85; }
+
+.badge {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-top: 6px;
+}
+.st-draft { background: #e5e5ea; color: #3a3a3c; }
+.st-review { background: #dbeafe; color: #1d4ed8; }
+.st-pending { background: #fef3c7; color: #92400e; }
+.st-approved { background: #dcfce7; color: #166534; }
+.st-published { background: #ccfbf1; color: #0f766e; }
+.st-planned { background: transparent; border: 1px solid var(--section-separator); color: var(--hint); }
+
+.detail-view { margin-top: 4px; }
+.back-btn {
+  background: none; border: none; color: var(--link);
+  font-size: 15px; padding: 6px 0; cursor: pointer;
+}
+.detail-card img.post-image {
+  width: 100%;
+  border-radius: 14px;
+  display: block;
+  margin: 8px 0 12px;
+}
+.detail-card h2 { font-size: 19px; margin: 6px 0; }
+.post-text {
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  font-size: 15px;
+  background: var(--secondary-bg);
+  border-radius: 12px;
+  padding: 12px;
+}
+.no-text { color: var(--hint); padding: 12px; }
+
+.actions { display: flex; gap: 10px; margin-top: 16px; }
+.btn {
+  flex: 1;
+  border: none;
+  border-radius: 12px;
+  padding: 13px 10px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-approve { background: #34c759; color: #fff; }
+.btn-revise { background: var(--button); color: var(--button-text); }
+.btn-ghost { background: var(--secondary-bg); color: var(--text); }
+.btn:disabled { opacity: 0.5; }
+
+.revise-box { margin-top: 14px; }
+.revise-box label { display: block; font-weight: 600; margin-bottom: 6px; }
+.revise-box textarea {
+  width: 100%;
+  border: 1px solid var(--section-separator);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+}
+.revise-box .btn { width: 100%; margin-top: 8px; }
+
+.app-footer { margin-top: 22px; color: var(--hint); font-size: 13px; }
+.empty { color: var(--hint); text-align: center; padding: 24px 0; }
+
+/* Вкладки Посты / Сообщения */
+.tabs { display: flex; gap: 8px; margin: 14px 0 4px; }
+.tab {
+  flex: 1;
+  border: 1px solid var(--section-separator);
+  background: var(--secondary-bg);
+  color: var(--text);
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tab.active { background: var(--button); color: var(--button-text); border-color: var(--button); }
+.msg-badge {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  margin-left: 4px;
+  text-align: center;
+}
+.msg-badge[hidden] { display: none; }
+
+/* Сообщения группы ВК */
+.msg-counter { color: var(--hint); font-size: 13px; margin: 2px 0 4px; }
+.msg-card { align-items: center; }
+.msg-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--button);
+  color: var(--button-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+.msg-unread {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ff3b30;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+.msg-unanswered {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: #fef3c7;
+  color: #92400e;
+}
+.msg-history { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+.msg-bubble {
+  max-width: 85%;
+  padding: 10px 12px;
+  border-radius: 14px;
+  word-wrap: break-word;
+}
+.msg-bubble.in { background: var(--secondary-bg); align-self: flex-start; border-bottom-left-radius: 4px; }
+.msg-bubble.out { background: var(--button); color: var(--button-text); align-self: flex-end; border-bottom-right-radius: 4px; }
+.msg-text { white-space: pre-wrap; font-size: 15px; }
+.msg-time { font-size: 12px; opacity: 0.65; margin-top: 4px; }
+
+.reply-box { margin-top: 14px; }
+.reply-box label { display: block; font-weight: 600; margin-bottom: 6px; }
+.reply-box textarea {
+  width: 100%;
+  border: 1px solid var(--section-separator);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+}
+.reply-box .btn { width: 100%; margin-top: 8px; }
+
+/* Тост — подтверждение отправки внутри приложения (в MAX нет сообщения
+   бота в чат после действия). */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  background: #161815;
+  color: #ffffff;
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  z-index: 100;
+  max-width: 90vw;
+  text-align: center;
+}

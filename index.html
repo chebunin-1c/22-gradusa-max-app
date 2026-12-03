@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>22 градуса — контент</title>
+<script src="https://st.max.ru/js/max-web-app.js"></script>
+<link rel="stylesheet" href="styles.css?v=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <header class="app-header">
+    <h1>22° — контент</h1>
+    <p class="subtitle">Посты ВК и сообщения группы — всё в одном месте.</p>
+    <p class="counter" id="counter"></p>
+  </header>
+
+  <div id="demoNote" class="demo-note" hidden>
+    Открыто не в MAX: кнопки покажут, что было бы отправлено, данные не загружаются.
+  </div>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="posts" class="tab active">📋 Посты</button>
+    <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
+  </nav>
+
+  <nav class="filters" id="filters">
+    <button data-filter="all" class="chip active">Все</button>
+    <button data-filter="pending" class="chip">На утверждении</button>
+    <button data-filter="draft" class="chip">Черновики</button>
+    <button data-filter="approved" class="chip">Утверждены</button>
+  </nav>
+
+  <main id="listView" class="list-view"></main>
+
+  <main id="detailView" class="detail-view" hidden>
+    <button id="backBtn" class="back-btn">← Все посты</button>
+    <div id="detailCard" class="detail-card"></div>
+    <div class="actions" id="actions">
+      <button id="approveBtn" class="btn btn-approve">✅ Утвердить</button>
+      <button id="reviseBtn" class="btn btn-revise">↩️ На переделку</button>
+    </div>
+    <div id="reviseBox" class="revise-box" hidden>
+      <label for="commentInput">Что исправить?</label>
+      <textarea id="commentInput" rows="4" placeholder="Например: убери второй абзац, добавь про гарантию…"></textarea>
+      <button id="sendReviseBtn" class="btn btn-revise">Отправить на переделку</button>
+      <button id="cancelReviseBtn" class="btn btn-ghost">Отмена</button>
+    </div>
+  </main>
+
+  <main id="msgListView" class="list-view" hidden></main>
+
+  <main id="msgDetailView" class="detail-view" hidden>
+    <button id="msgBackBtn" class="back-btn">← Все сообщения</button>
+    <div id="msgDetailCard" class="detail-card"></div>
+    <div id="msgHistory" class="msg-history"></div>
+    <div class="reply-box">
+      <label for="replyInput">Ответить</label>
+      <textarea id="replyInput" rows="3" placeholder="Напишите ответ — уйдёт в ВК от имени группы…"></textarea>
+      <button id="sendReplyBtn" class="btn btn-approve">Отправить</button>
+    </div>
+  </main>
+
+  <footer class="app-footer">
+    <p>Ритм: вечером — готовый пост, утром — утверждение перед публикацией. Без статуса «УТВЕРЖДЁН» пост не выходит. Сообщения группы обновляются каждые несколько минут; о новых бот пишет в чат.</p>
+  </footer>
+  <div id="toast" class="toast" hidden></div>
+</div>
+<script src="app.js?v=1"></script>
+</body>
+</html>
