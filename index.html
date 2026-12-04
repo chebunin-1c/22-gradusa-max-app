@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -23,6 +23,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="posts" class="tab active">📋 Посты</button>
     <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
+    <button data-tab="radar" class="tab">📡 Радар</button>
   </nav>
 
   <!-- v7: кнопка создания поста — на странице Постов, вкладки «Создать» больше нет. -->
@@ -146,8 +147,14 @@
     </div>
   </main>
 
+  <!-- v10: Радар рынка (P3) — третья вкладка. Содержимое полностью
+       рендерит app.js (разделы «За сегодня» / Товары / Сигналы / Акции /
+       Источники / В работе / Сводка / Доступ для директора). Никаких
+       демо-данных: пока данных нет — пустые состояния. -->
+  <main id="radarView" class="list-view" hidden></main>
+
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

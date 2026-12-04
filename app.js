@@ -15,6 +15,16 @@
    в списке постов дата публикации вместо «неделя N, день» + кнопка
    «Изменить расписание» у запланированного поста (тот же /api/schedule,
    поллер перезаписывает строки — дублей нет).
+   v10 (2026-12-04, Радар рынка P3): третья вкладка «📡 Радар» —
+   разделы «За сегодня» / Товары / Сигналы / Акции / Источники /
+   В работе / Сводка (+ «Доступ» только директору). Эндпоинты Worker
+   /api/radar/* (см. plan/radar-ui.md). Никаких демо-данных: пустые
+   состояния, пока нет снимка 1С/источников. Минимумы и закупки
+   показывает только сервер и только директору — приложение их не
+   запрашивает отдельно и не показывает, если сервер их не вернул.
+   В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
+   Команда /radar в боте (max-poller.py) открывает приложение на вкладке
+   Радар; решения из чата бота не выполняются (нет initData).
    Данные: только через Cloudflare Worker (GET /api/posts, /api/messages,
    /api/messages?peer_id=). Статичного posts.json в репозитории НЕТ —
    черновики нельзя светить публично (требование Юрия).
@@ -1220,6 +1230,805 @@
 
   /* --- Вкладки --- */
 
+  /* --- Радар рынка (P3, v10): третья вкладка Mini App.
+     Разделы: «За сегодня» / Товары / Сигналы / Акции / Источники /
+     В работе / Сводка (+ «Доступ» только директору, определяется пробой
+     GET /api/radar/roles: 200 — директор, 403 — менеджер).
+     Никаких демо-данных: пока нет снимка 1С — пустые состояния.
+     Минимумы и закупки показывает только сервер и только директору:
+     приложение их не запрашивает отдельно и рендерит только если сервер
+     их вернул (поля просто отсутствуют в ответе менеджеру).
+     В запросах — только непрозрачные ключи (signalId, idempotencyKey),
+     никаких цен/токенов. Длинные строки (SKU, ссылки) переносятся
+     через overflow-wrap (см. styles.css, наследие v8). */
+  var radarView = document.getElementById('radarView');
+  var RADAR_SECTIONS = [
+    { id: 'today', name: 'За сегодня' },
+    { id: 'items', name: 'Товары' },
+    { id: 'signals', name: 'Сигналы' },
+    { id: 'promos', name: 'Акции' },
+    { id: 'sources', name: 'Источники' },
+    { id: 'work', name: 'В работе' },
+    { id: 'summary', name: 'Сводка' }
+  ];
+  var RADAR_OUTCOME_BADGE = {
+    consider: 'st-approved',
+    do_not_undercut: 'st-pending',
+    check_minimum: 'st-review',
+    own_price_below_floor: 'st-regen'
+  };
+  var RADAR_PROMO_LABEL = {
+    new: 'Новая', changed: 'Изменена', active: 'Действует',
+    upcoming: 'Скоро начнётся', expired: 'Истекла',
+    conditional: 'Условная', needs_review: 'Условия не доказаны',
+    unverified: 'Не проверена'
+  };
+  var RADAR_SOURCE_STATUS = {
+    allowed_auto: 'Активный', manual: 'Ручной', recon: 'Разведка',
+    stale: 'Устарел', unavailable: 'Недоступен', forbidden: 'Запрещён'
+  };
+  var RADAR_STATUS_LABEL = {
+    open: 'открыт', verified: 'проверено', wrong_match: 'ошибочное совпадение',
+    escalated: 'на согласовании', snoozed: 'отложен'
+  };
+  var radarSection = 'today';
+  var radarReturnSection = 'today';
+  var radarSummary = null;
+  var radarPromos = null;
+  var radarSources = null;
+  var radarRoles = null;
+  var radarIsDirector = false;
+  var radarRoleProbed = false;
+  var radarSignalsByScope = {};
+  var radarItems = [];
+  var radarItemsQ = '';
+  var radarItemsTab = '7'; // '7' | '30' | 'analog'
+  var radarSelectedSku = null;
+  var radarSelectedWarehouse = '';
+  var radarItemSignals = null;
+  var radarDetail = null;
+  var radarBusy = false;
+
+  function fmtMoneyKop(kop) {
+    if (kop == null || !isFinite(kop)) return '—';
+    var neg = kop < 0;
+    var abs = Math.abs(Math.round(kop));
+    var rub = Math.floor(abs / 100);
+    var rem = abs % 100;
+    var s = String(rub).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    if (rem) s += ',' + (rem < 10 ? '0' : '') + rem;
+    return (neg ? '-' : '') + s + ' ₽';
+  }
+
+  // Время — как на сервере: Asia/Irkutsk (хранение — UTC-мс).
+  function fmtRadarTime(ms) {
+    if (!ms) return '—';
+    try {
+      return new Intl.DateTimeFormat('ru-RU', {
+        timeZone: 'Asia/Irkutsk', day: '2-digit', month: '2-digit',
+        year: 'numeric', hour: '2-digit', minute: '2-digit'
+      }).format(new Date(ms));
+    } catch (e) {
+      return new Date(ms).toLocaleString('ru-RU');
+    }
+  }
+
+  function radarGet(path) {
+    return fetch(BACKEND_URL + path, { cache: 'no-store', headers: initDataHeaders() })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) {
+            var err = new Error((data && data.error) || ('HTTP ' + r.status));
+            err.status = r.status; err.data = data;
+            throw err;
+          }
+          return data;
+        });
+      });
+  }
+
+  function radarPost(path, payload) {
+    var body = payload || {};
+    body.initData = (mx && mx.initData) || '';
+    return fetch(BACKEND_URL + path, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) {
+          var err = new Error((data && data.error) || ('HTTP ' + r.status));
+          err.status = r.status; err.data = data;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  // Роль — только пробой эндпоинта: 200 — директор, 403 — менеджер.
+  // Ошибки сети/5xx — не директор на этот раз, при следующем открытии
+  // вкладки пробуем снова (radarRoleProbed не ставится).
+  function probeRadarRole() {
+    if (radarRoleProbed || DEMO) return Promise.resolve();
+    return radarGet('/api/radar/roles').then(function (data) {
+      radarRoleProbed = true;
+      radarIsDirector = true;
+      radarRoles = { director_ids: data.director_ids || [], manager_ids: data.manager_ids || [] };
+    }).catch(function (err) {
+      if (err && err.status === 403) {
+        radarRoleProbed = true;
+        radarIsDirector = false;
+        radarRoles = null;
+      }
+    });
+  }
+
+  function radarContentEl() { return document.getElementById('radarContent'); }
+
+  function radarDisabledHtml() {
+    return '<p class="empty">Радар пока выключен.</p>' +
+      '<div class="radar-note">Что нужно, чтобы Радар заработал:<br>' +
+      '1. Выгрузка 1С — весь каталог, все склады (загружает директор; пока файла нет, сигналов нет).<br>' +
+      '2. Источники — реестр из 19 источников уже заведён, сбор по умолчанию выключен.<br>' +
+      '3. Включение — только оператором (флаг radarEnabled); сбор и рассылка остаются выключенными.</div>';
+  }
+
+  function radarNoSnapshotHtml() {
+    return '<p class="empty">Снимок 1С ещё не загружен — сигналов и товаров пока нет.</p>' +
+      '<div class="radar-note">Директор загружает выгрузку 1С (весь каталог, все склады). После загрузки здесь появятся сигналы, товары и сводка. Демо-данных в Радаре нет специально.</div>';
+  }
+
+  function radarSectionsList() {
+    var list = RADAR_SECTIONS.slice();
+    if (radarIsDirector) list.push({ id: 'access', name: 'Доступ' });
+    return list;
+  }
+
+  function showRadar() {
+    radarView.hidden = false;
+    if (DEMO) {
+      radarView.innerHTML = '<p class="empty">Откройте приложение в MAX — Радар виден только там.</p>';
+      return;
+    }
+    probeRadarRole().then(function () { renderRadar(); });
+  }
+
+  function renderRadar() {
+    if (radarDetail) { renderRadarDetail(); return; }
+    var chips = radarSectionsList().map(function (s) {
+      return '<button data-radar-section="' + s.id + '" class="chip' +
+        (s.id === radarSection ? ' active' : '') + '">' + esc(s.name) + '</button>';
+    }).join('');
+    radarView.innerHTML = '<div class="radar-chips">' + chips + '</div>' +
+      '<div id="radarContent">' + loadingHtml('Загрузка Радара…') + '</div>';
+    loadRadarSection(radarSection);
+  }
+
+  function switchRadarSection(id) {
+    radarDetail = null;
+    radarSection = id;
+    renderRadar();
+  }
+
+  function loadRadarSection(id) {
+    radarSection = id;
+    var content = radarContentEl();
+    if (!content) return;
+    if (DEMO) {
+      content.innerHTML = '<p class="empty">Откройте приложение в MAX — Радар виден только там.</p>';
+      return;
+    }
+    if (id === 'today') return loadRadarToday(content);
+    if (id === 'items') return renderRadarItems(content);
+    if (id === 'signals') return loadRadarSignals(content);
+    if (id === 'promos') return loadRadarPromos(content);
+    if (id === 'sources') return loadRadarSources(content);
+    if (id === 'work') return loadRadarWork(content);
+    if (id === 'summary') return loadRadarSummary(content);
+    if (id === 'access') return loadRadarAccess(content);
+  }
+
+  function radarOutcomeBadge(s) {
+    var cls = RADAR_OUTCOME_BADGE[s.outcome] || 'st-planned';
+    return '<span class="badge ' + cls + '">' + esc(s.outcomeLabel || s.outcome || '') + '</span>';
+  }
+
+  function radarSignalCardHtml(s) {
+    var reasons = (s.reasons || []).map(function (r) {
+      return typeof r === 'string' ? r : (r.message || r.code || '');
+    }).filter(Boolean);
+    var html = '<article class="radar-card">' +
+      '<div class="post-title">' + esc(s.skuId || '') +
+      (s.warehouse ? ' • ' + esc(s.warehouse) : '') + '</div>' +
+      '<div class="post-meta">' + esc(s.sourceId || '') + ' • ' + fmtRadarTime(s.observedAtMs) + '</div>' +
+      '<div class="radar-badge-row">' + radarOutcomeBadge(s) +
+      ' <span class="badge st-planned">' + esc(RADAR_STATUS_LABEL[s.status] || s.status || '') + '</span></div>' +
+      '<div class="radar-rows">' +
+      '<div>Наша цена: <b>' + fmtMoneyKop(s.ownTotalKop) + '</b></div>' +
+      '<div>Итог конкурента: <b>' + fmtMoneyKop(s.competitorTotalKop) + '</b></div>' +
+      '<div>Разница: <b>' + fmtMoneyKop(s.diffKop) + '</b></div>';
+    // Коммерческие поля — только если сервер их вернул (директор).
+    // Менеджеру сервер их не отдаёт — здесь их просто нет.
+    if (s.suggestedPriceKop != null) {
+      html += '<div>Можно рассмотреть цену: <b>' + fmtMoneyKop(s.suggestedPriceKop) + '</b>' +
+        (s.revenueLossKop != null ? ' (потеря выручки ' + fmtMoneyKop(s.revenueLossKop) + ' на единицу)' : '') + '</div>';
+    }
+    if (s.snoozeUntilMs) {
+      html += '<div>Отложено до: <b>' + fmtRadarTime(s.snoozeUntilMs) + '</b></div>';
+    }
+    if (reasons.length) {
+      html += '<div class="radar-reasons">' + reasons.map(function (m) { return esc(m); }).join('<br>') + '</div>';
+    }
+    html += '</div>' +
+      '<div class="radar-actions">' +
+      '<button class="btn btn-ghost" data-radar-action="detail" data-signal="' + esc(s.signalId) + '">Подробнее</button>' +
+      '<button class="btn btn-ghost" data-radar-action="source" data-signal="' + esc(s.signalId) + '">Источник</button>' +
+      '<button class="btn btn-approve" data-radar-action="verified" data-signal="' + esc(s.signalId) + '" data-version="' + (s.version || 0) + '">Проверено</button>' +
+      '<button class="btn btn-ghost" data-radar-action="wrong_match" data-signal="' + esc(s.signalId) + '" data-version="' + (s.version || 0) + '">Ошибочное совпадение</button>' +
+      '<button class="btn btn-revise" data-radar-action="escalate" data-signal="' + esc(s.signalId) + '" data-version="' + (s.version || 0) + '">На согласование</button>' +
+      '<button class="btn btn-ghost" data-radar-action="snooze" data-signal="' + esc(s.signalId) + '" data-version="' + (s.version || 0) + '">Отложить</button>' +
+      '</div></article>';
+    return html;
+  }
+
+  function radarDecisionToast(action) {
+    return { verified: 'Отмечено: проверено', wrong_match: 'Отмечено: ошибочное совпадение', escalate: 'Передано на согласование', snooze: 'Отложено на сутки' }[action] || 'Решение отправлено';
+  }
+
+  function radarDecision(signalId, version, action) {
+    if (radarBusy) return;
+    if (DEMO) { window.alert('Демо-режим.'); return; }
+    radarBusy = true;
+    var key = 'radar-' + signalId + '-' + action + '-' + Date.now().toString(36) + '-' +
+      Math.floor(Math.random() * 0xffffff).toString(16);
+    radarPost('/api/radar/decision', {
+      entityId: signalId, expectedVersion: version, action: action, idempotencyKey: key
+    }).then(function (res) {
+      radarBusy = false;
+      showToast(radarDecisionToast(action));
+      radarSignalsByScope = {};
+      if (radarDetail && radarDetail.signal && radarDetail.signal.signalId === signalId) {
+        radarDetail = null;
+      }
+      renderRadar();
+    }).catch(function (err) {
+      radarBusy = false;
+      if (err && err.status === 409 && err.data && err.data.error === 'version conflict') {
+        // Устаревшая версия: конфликт показываем, решение не подменяем.
+        showToast('Версия карточки устарела (сейчас ' + (err.data.currentVersion || '?') + ') — обновляю, решение не подменено');
+        radarSignalsByScope = {};
+        if (radarDetail) { openRadarSignal(signalId); } else { renderRadar(); }
+      } else if (err && err.status === 409) {
+        showToast('Это действие уже отправлено — повтор с другим содержимым отклонён');
+      } else {
+        showToast('Не удалось отправить решение: ' + (err && err.message ? err.message : 'ошибка'));
+      }
+    });
+  }
+
+  function loadRadarToday(content) {
+    content.innerHTML = loadingHtml('Загрузка сводки…');
+    Promise.all([radarGet('/api/radar/summary'), radarGet('/api/radar/promos')])
+      .then(function (res) {
+        radarSummary = res[0];
+        radarPromos = res[1].promotions || [];
+        renderRadarToday(content);
+      })
+      .catch(function () {
+        content.innerHTML = '<p class="empty">Не удалось загрузить сводку. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+      });
+  }
+
+  function renderRadarToday(content) {
+    var s = radarSummary;
+    if (!s) { content.innerHTML = loadingHtml('Загрузка сводки…'); return; }
+    if (!s.radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+    var cov = s.coverage || {};
+    var counts = s.counts || {};
+    var promosActive = (radarPromos || []).filter(function (p) {
+      return p.lifecycle === 'new' || p.lifecycle === 'changed' || p.lifecycle === 'active';
+    }).length;
+    var total = cov.sourcesTotal || 0;
+    var checked = cov.sourcesChecked || 0;
+    var failed = cov.sourcesFailed || 0;
+    var unchecked = Math.max(0, total - checked - failed);
+    var html = '<div class="radar-card"><div class="radar-section-title">За сегодня</div>' +
+      '<div class="radar-rows">' +
+      '<div>Сигналов к решению: <b>' + (counts.open || 0) + '</b></div>' +
+      '<div>Проверено: <b>' + (counts.verified || 0) + '</b> • Передано директору: <b>' + (counts.escalated || 0) + '</b> • Отложено: <b>' + (counts.snoozed || 0) + '</b></div>' +
+      '<div>Акций (новых/изменённых/действующих): <b>' + promosActive + '</b></div>' +
+      '<div>Источников проверено: <b>' + checked + '/' + total + '</b>' +
+      (failed ? ' • недоступно: <b>' + failed + '</b>' : '') +
+      (unchecked ? ' • не проверены: <b>' + unchecked + '</b>' : '') + '</div>' +
+      '<div>Самый старый использованный снимок: <b>' + fmtRadarTime(cov.oldestObservedAtMs) + '</b></div>' +
+      (s.snapshotId ? '<div>Снимок 1С: ' + esc(s.snapshotId) + '</div>' : '') +
+      '</div></div>';
+    if (!s.snapshotId) {
+      html += radarNoSnapshotHtml();
+    } else if (!(s.cards || []).length) {
+      html += '<p class="empty">Подтверждённых сигналов на сегодня нет.</p>';
+    } else {
+      html += '<div class="radar-section-title">Нужно решение</div>' +
+        (s.cards || []).map(function (c) { return radarSignalCardHtml(c); }).join('');
+    }
+    content.innerHTML = html;
+  }
+
+  function renderRadarItems(content) {
+    var html = '<div class="radar-search">' +
+      '<input id="radarItemsInput" type="search" placeholder="SKU или точная модель (от 2 знаков)" value="' + esc(radarItemsQ) + '">' +
+      '<button class="btn btn-approve" data-radar-action="search-items">Найти</button></div>' +
+      '<div class="radar-note">Поиск — по SKU, модели, бренду и GTIN из текущего снимка 1С.</div>' +
+      '<div id="radarItemsResults">' + radarItemsResultsHtml() + '</div>';
+    content.innerHTML = html;
+  }
+
+  function radarItemsResultsHtml() {
+    if (!radarItemsQ) return '<p class="empty">Введите SKU или точную модель — например, ASX07F1.</p>';
+    if (!radarItems.length) return '<p class="empty">Ничего не найдено по запросу «' + esc(radarItemsQ) + '». Проверьте написание модели или загрузите свежий снимок 1С.</p>';
+    return radarItems.map(function (it) {
+      var selected = radarSelectedSku === it.skuId && radarSelectedWarehouse === (it.warehouse || '');
+      return '<article class="radar-card">' +
+        '<div class="post-title">' + esc(it.skuId) + (it.warehouse ? ' • ' + esc(it.warehouse) : '') + '</div>' +
+        '<div class="post-meta">' + esc([it.brand, it.model].filter(Boolean).join(' ')) + '</div>' +
+        '<div class="radar-rows">' +
+        '<div>Наша цена: <b>' + fmtMoneyKop(it.ownTotalKop) + '</b></div>' +
+        '<div>Остаток: <b>' + (it.stockQty == null ? '—' : esc(it.stockQty)) + '</b></div>' +
+        // Минимум — только если сервер его вернул (директор).
+        (it.minimum != null ? '<div>Минимум: <b>' + fmtMoneyKop(it.minimum.kop != null ? it.minimum.kop : it.minimum) + '</b></div>' : '') +
+        '</div>' +
+        (selected ? radarItemDetailHtml() : '<div class="radar-actions"><button class="btn btn-ghost" data-radar-action="select-item" data-sku="' + esc(it.skuId) + '" data-warehouse="' + esc(it.warehouse || '') + '">История и аналоги</button></div>') +
+        '</article>';
+    }).join('');
+  }
+
+  function radarItemDetailHtml() {
+    var tabs = '<div class="radar-chips">' +
+      '<button data-radar-items-tab="7" class="chip' + (radarItemsTab === '7' ? ' active' : '') + '">История 7 дней</button>' +
+      '<button data-radar-items-tab="30" class="chip' + (radarItemsTab === '30' ? ' active' : '') + '">История 30 дней</button>' +
+      '<button data-radar-items-tab="analog" class="chip' + (radarItemsTab === 'analog' ? ' active' : '') + '">Аналог</button></div>';
+    var body = '';
+    if (radarItemsTab === 'analog') {
+      body = '<div class="radar-note">Аналоги — предложения с неточным совпадением (тот же бренд, похожая модель, другой артикул). ' +
+        'Разметка аналогов (match_link) в Радаре пока не ведётся: похожие модели сюда не попадают, чтобы не выдавать их за точные совпадения. ' +
+        'Точное совпадение требует производителя + полный артикул (для сплита — оба блока).</div>';
+    } else if (!radarItemSignals) {
+      body = loadingHtml('Загрузка истории…');
+    } else if (!radarItemSignals.length) {
+      body = '<p class="empty">За ' + (radarItemsTab === '7' ? '7' : '30') + ' дней сигналов по этому товару не было.</p>';
+    } else {
+      body = radarItemSignals.map(radarSignalCardHtml).join('');
+    }
+    return tabs + body;
+  }
+
+  function refreshRadarItemsResults() {
+    var el = document.getElementById('radarItemsResults');
+    if (el) el.innerHTML = radarItemsResultsHtml();
+  }
+
+  function loadRadarItemHistory() {
+    radarItemSignals = null;
+    var days = parseInt(radarItemsTab, 10) || 7;
+    var since = Date.now() - days * 24 * 60 * 60 * 1000;
+    var sku = radarSelectedSku;
+    var warehouse = radarSelectedWarehouse;
+    radarGet('/api/radar/signals?scope=all&limit=50').then(function (data) {
+      radarItemSignals = (data.signals || []).filter(function (s) {
+        if (s.skuId !== sku) return false;
+        if (warehouse && s.warehouse !== warehouse) return false;
+        return s.observedAtMs && s.observedAtMs >= since;
+      });
+      refreshRadarItemsResults();
+    }).catch(function () {
+      radarItemSignals = [];
+      refreshRadarItemsResults();
+    });
+  }
+
+  function searchRadarItems() {
+    var input = document.getElementById('radarItemsInput');
+    var q = input ? input.value.trim() : radarItemsQ;
+    if (q.length < 2) { window.alert('Запрос — от 2 знаков.'); return; }
+    radarItemsQ = q;
+    radarSelectedSku = null;
+    radarSelectedWarehouse = '';
+    radarItemSignals = null;
+    radarItemsTab = '7';
+    radarGet('/api/radar/items?q=' + encodeURIComponent(q)).then(function (data) {
+      if (!data.radarEnabled) {
+        var content = radarContentEl();
+        if (content) content.innerHTML = radarDisabledHtml();
+        return;
+      }
+      radarItems = data.items || [];
+      refreshRadarItemsResults();
+    }).catch(function (err) {
+      showToast('Поиск не удался: ' + (err && err.message ? err.message : 'ошибка'));
+    });
+  }
+
+  function loadRadarSignals(content) {
+    content.innerHTML = loadingHtml('Загрузка сигналов…');
+    radarGet('/api/radar/signals?scope=open&limit=50').then(function (data) {
+      if (!data.radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+      radarSignalsByScope.open = data.signals || [];
+      renderRadarSignals(content);
+    }).catch(function () {
+      content.innerHTML = '<p class="empty">Не удалось загрузить сигналы. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+    });
+  }
+
+  function renderRadarSignals(content) {
+    var signals = radarSignalsByScope.open || [];
+    if (!signals.length) {
+      content.innerHTML = '<p class="empty">Открытых сигналов пока нет.</p>' +
+        '<div class="radar-note">Если снимок 1С ещё не загружен — сигналов нет, потому что сравнивать не с чем. Демо-сигналов в Радаре нет специально.</div>';
+      return;
+    }
+    var strong = signals.filter(function (s) { return s.outcome === 'consider'; });
+    var exceptions = signals.filter(function (s) { return s.outcome !== 'consider'; });
+    var html = '';
+    if (strong.length) {
+      html += '<div class="radar-section-title">Сильные сигналы</div>' +
+        strong.map(radarSignalCardHtml).join('');
+    }
+    if (exceptions.length) {
+      html += '<div class="radar-section-title">Исключения</div>' +
+        '<div class="radar-note">«Не перебивать» / «Проверить минимум» / «Проверить собственную цену» — цену здесь не предлагаем.</div>' +
+        exceptions.map(radarSignalCardHtml).join('');
+    }
+    content.innerHTML = html;
+  }
+
+  function loadRadarPromos(content) {
+    content.innerHTML = loadingHtml('Загрузка акций…');
+    radarGet('/api/radar/promos').then(function (data) {
+      if (!data.radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+      radarPromos = data.promotions || [];
+      renderRadarPromos(content);
+    }).catch(function () {
+      content.innerHTML = '<p class="empty">Не удалось загрузить акции. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+    });
+  }
+
+  function renderRadarPromos(content) {
+    var promos = radarPromos || [];
+    if (!promos.length) {
+      content.innerHTML = '<p class="empty">Акций пока нет.</p>' +
+        '<div class="radar-note">Акции появляются из проверенных источников. Акция без срока, региона или условий — не действующая, а «на проверку».</div>';
+      return;
+    }
+    content.innerHTML = promos.map(function (p) {
+      var local = p.city === 'Улан-Удэ' || p.region === 'Улан-Удэ';
+      return '<article class="radar-card">' +
+        '<div class="post-title">' + esc(p.title || p.id || '') + '</div>' +
+        '<div class="post-meta">' + esc(p.sourceId || '') + ' • ' + fmtRadarTime(p.startMs) + ' — ' + fmtRadarTime(p.endMs) + '</div>' +
+        '<div class="radar-badge-row"><span class="badge st-planned">' + esc(RADAR_PROMO_LABEL[p.lifecycle] || p.lifecycle || '') + '</span> ' +
+        (local ? '<span class="badge st-approved">Улан-Удэ</span>' : '<span class="badge st-pending">регион: ' + esc(p.region || p.city || 'не подтверждён') + '</span>') + '</div>' +
+        (p.conditions ? '<div class="radar-rows"><div>' + esc(p.conditions) + '</div></div>' : '') +
+        (p.url ? '<div class="radar-rows"><a href="' + esc(p.url) + '" target="_blank" rel="noopener">Ссылка на акцию</a></div>' : '') +
+        '</article>';
+    }).join('');
+  }
+
+  function loadRadarSources(content) {
+    content.innerHTML = loadingHtml('Загрузка источников…');
+    Promise.all([radarGet('/api/radar/sources'), radarGet('/api/radar/summary')])
+      .then(function (res) {
+        radarSources = res[0].sources || [];
+        radarSummary = res[1];
+        renderRadarSources(content, res[0], res[1]);
+      })
+      .catch(function () {
+        content.innerHTML = '<p class="empty">Не удалось загрузить источники. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+      });
+  }
+
+  function renderRadarSources(content, data, summary) {
+    if (!data.radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+    var sources = data.sources || [];
+    var cov = (summary && summary.coverage) || {};
+    var groups = [
+      { key: 'allowed_auto', name: 'Активные' },
+      { key: 'manual', name: 'Ручные' },
+      { key: 'recon', name: 'Разведка' },
+      { key: 'unavailable', name: 'Недоступные' }
+    ];
+    var html = '<div class="radar-note">«Не найдено» ≠ «проверено, не изменилось»: источник, который не проверялся, не даёт выводов о рынке. ' +
+      'Проверено источников: ' + (cov.sourcesChecked || 0) + ' из ' + (cov.sourcesTotal || sources.length) + '.</div>';
+    groups.forEach(function (g) {
+      var list = sources.filter(function (s) {
+        if (g.key === 'unavailable') return ['unavailable', 'stale', 'forbidden'].indexOf(s.status) !== -1;
+        return s.status === g.key;
+      });
+      if (!list.length) return;
+      html += '<div class="radar-section-title">' + esc(g.name) + ' (' + list.length + ')</div>' +
+        list.map(function (s) {
+          return '<article class="radar-card">' +
+            '<div class="post-title">' + esc(s.name || s.id) + '</div>' +
+            '<div class="post-meta">' + esc(RADAR_SOURCE_STATUS[s.status] || s.status || '') +
+            (s.kind ? ' • ' + esc(s.kind) : '') + (s.group ? ' • группа ' + esc(s.group) : '') + '</div>' +
+            '<div class="radar-rows"><div>Последняя проверка: <b>' + fmtRadarTime(s.lastCheckedAtMs) + '</b></div>' +
+            (s.note ? '<div>' + esc(s.note) + '</div>' : '') + '</div>' +
+            (s.url ? '<div class="radar-rows"><a href="' + esc(s.url) + '" target="_blank" rel="noopener">Открыть источник</a></div>' : '') +
+            '</article>';
+        }).join('');
+    });
+    if (!sources.length) {
+      html += '<p class="empty">Источников пока нет — реестр пуст. Это не ошибка: Радар выключен или реестр не загружен.</p>';
+    }
+    content.innerHTML = html;
+  }
+
+  function loadRadarWork(content) {
+    content.innerHTML = loadingHtml('Загрузка…');
+    Promise.all([
+      radarGet('/api/radar/signals?scope=escalated&limit=50'),
+      radarGet('/api/radar/signals?scope=snoozed&limit=50')
+    ]).then(function (res) {
+      if (!res[0].radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+      var escList = res[0].signals || [];
+      var snzList = res[1].signals || [];
+      var html = '';
+      if (!escList.length && !snzList.length) {
+        html = '<p class="empty">В работе пока ничего нет.</p>' +
+          '<div class="radar-note">Сюда попадают сигналы «На согласование» (переданы директору) и «Отложить». Исходный снимок при этом не переписывается.</div>';
+      } else {
+        if (escList.length) {
+          html += '<div class="radar-section-title">Передано директору</div>' +
+            escList.map(radarSignalCardHtml).join('');
+        }
+        if (snzList.length) {
+          html += '<div class="radar-section-title">Отложено</div>' +
+            snzList.map(radarSignalCardHtml).join('');
+        }
+      }
+      content.innerHTML = html;
+    }).catch(function () {
+      content.innerHTML = '<p class="empty">Не удалось загрузить. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+    });
+  }
+
+  function loadRadarSummary(content) {
+    content.innerHTML = loadingHtml('Загрузка сводки…');
+    radarGet('/api/radar/summary').then(function (data) {
+      radarSummary = data;
+      renderRadarSummary(content);
+    }).catch(function () {
+      content.innerHTML = '<p class="empty">Не удалось загрузить сводку. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+    });
+  }
+
+  function renderRadarSummary(content) {
+    var s = radarSummary;
+    if (!s) { content.innerHTML = loadingHtml('Загрузка сводки…'); return; }
+    if (!s.radarEnabled) { content.innerHTML = radarDisabledHtml(); return; }
+    var cov = s.coverage || {};
+    var counts = s.counts || {};
+    var html = '<div class="radar-card"><div class="radar-section-title">Сводка</div>' +
+      '<div class="radar-rows">' +
+      '<div>Открытых сигналов: <b>' + (counts.open || 0) + '</b> • Проверено: <b>' + (counts.verified || 0) + '</b> • На согласовании: <b>' + (counts.escalated || 0) + '</b> • Отложено: <b>' + (counts.snoozed || 0) + '</b></div>' +
+      '<div>Источников проверено: <b>' + (cov.sourcesChecked || 0) + '/' + (cov.sourcesTotal || 0) + '</b></div>' +
+      '<div>Товаров в снимке: <b>' + (cov.ownSkus || 0) + '</b> • Предложений: <b>' + (cov.offers || 0) + '</b></div>' +
+      '<div>Сводка на: ' + esc(s.asOfIrkutsk || '') + '</div>' +
+      '</div></div>' +
+      '<div class="radar-note">Подробный отчёт — только по закрытой авторизованной ссылке. Публичных файлов с внутренними данными Радар не делает.</div>';
+    if (radarIsDirector) {
+      html += '<div class="radar-actions"><button class="btn btn-ghost" data-radar-action="recompute">↻ Пересчитать сигналы</button></div>' +
+        '<div class="radar-note">Пересчёт — только из уже загруженных данных (снимок 1С + наблюдения). Снимок не перезаписывается, повтор — без новых сигналов.</div>';
+    }
+    content.innerHTML = html;
+  }
+
+  function loadRadarAccess(content) {
+    if (!radarIsDirector) {
+      content.innerHTML = '<p class="empty">Раздел «Доступ» — только для директора.</p>';
+      return;
+    }
+    content.innerHTML = loadingHtml('Загрузка доступа…');
+    radarGet('/api/radar/roles').then(function (data) {
+      radarRoles = { director_ids: data.director_ids || [], manager_ids: data.manager_ids || [] };
+      renderRadarAccess(content);
+    }).catch(function () {
+      content.innerHTML = '<p class="empty">Не удалось загрузить доступ. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+    });
+  }
+
+  function renderRadarAccess(content) {
+    var roles = radarRoles || { director_ids: [], manager_ids: [] };
+    function row(id, roleName) {
+      return '<article class="radar-card"><div class="post-title">MAX id ' + esc(id) + '</div>' +
+        '<div class="post-meta">' + esc(roleName) + '</div>' +
+        '<div class="radar-actions"><button class="btn btn-ghost" data-radar-action="remove-role" data-user="' + esc(id) + '">Убрать</button></div></article>';
+    }
+    var html = '<div class="radar-section-title">Пользователи Радара</div>' +
+      '<div class="radar-note">Директор видит минимумы и закупки; менеджер — только цены и действия «проверено / на согласование». ' +
+      'Роль не даёт доступ в бот сама по себе: человек должен быть в allowlist бота.</div>' +
+      (roles.director_ids || []).map(function (id) { return row(id, 'Директор'); }).join('') +
+      (roles.manager_ids || []).map(function (id) { return row(id, 'Менеджер'); }).join('') +
+      '<div class="radar-section-title">Добавить пользователя</div>' +
+      '<div class="radar-search"><input id="radarRoleId" type="text" inputmode="numeric" placeholder="MAX id">' +
+      '<select id="radarRoleSelect"><option value="manager">Менеджер</option><option value="director">Директор</option></select>' +
+      '<button class="btn btn-approve" data-radar-action="add-role">Добавить</button></div>';
+    content.innerHTML = html;
+  }
+
+  function openRadarSignal(signalId) {
+    if (DEMO) return;
+    radarReturnSection = radarSection;
+    var content = radarContentEl();
+    if (content) content.innerHTML = loadingHtml('Загрузка сигнала…');
+    radarGet('/api/radar/signal?id=' + encodeURIComponent(signalId)).then(function (data) {
+      radarDetail = data;
+      renderRadarDetail();
+    }).catch(function () {
+      showToast('Сигнал не найден или недоступен');
+      if (content) loadRadarSection(radarSection);
+    });
+  }
+
+  function openRadarSource(signalId) {
+    radarGet('/api/radar/signal?id=' + encodeURIComponent(signalId)).then(function (data) {
+      var url = data && data.observation && data.observation.url;
+      if (!url) {
+        showToast('Ссылка на источник не сохранена');
+        openRadarSignal(signalId);
+        return;
+      }
+      var win = null;
+      try { win = window.open(url, '_blank'); } catch (e) { win = null; }
+      if (!win) openRadarSignal(signalId); // клиент MAX не открыл ссылку — показываем деталь со ссылкой
+    }).catch(function () {
+      showToast('Не удалось загрузить источник');
+    });
+  }
+
+  function closeRadarDetail() {
+    radarDetail = null;
+    radarSection = radarReturnSection;
+    renderRadar();
+  }
+
+  function renderRadarDetail() {
+    var d = radarDetail;
+    if (!d || !d.signal) { renderRadar(); return; }
+    var s = d.signal;
+    var html = '<button class="back-btn" data-radar-action="back">← Назад</button>';
+    html += radarSignalCardHtml(s);
+    var obs = d.observation;
+    html += '<div class="radar-card"><div class="radar-section-title">Доказательство</div>';
+    if (obs) {
+      html += '<div class="radar-rows">' +
+        '<div>Источник: <b>' + esc(obs.sourceId || '') + '</b></div>' +
+        '<div>Город: ' + esc(obs.city || '—') + '</div>' +
+        '<div>Замерено: ' + fmtRadarTime(obs.observedAtMs) + '</div>' +
+        (obs.priceKop != null ? '<div>Цена в наблюдении: <b>' + fmtMoneyKop(obs.priceKop) + '</b></div>' : '') +
+        (obs.stockKnown != null ? '<div>Наличие известно: ' + (obs.stockKnown ? 'да' + (obs.stockQty != null ? ', остаток ' + esc(obs.stockQty) : '') : 'нет') + '</div>' : '') +
+        (obs.proof ? '<div>' + esc(obs.proof) + '</div>' : '') +
+        '</div>' +
+        (obs.url ? '<div class="radar-actions"><a class="btn btn-ghost" href="' + esc(obs.url) + '" target="_blank" rel="noopener">Открыть источник</a></div>' : '<div class="radar-note">Ссылка на источник не сохранена.</div>');
+    } else {
+      html += '<div class="radar-note">Наблюдение (доказательство) не найдено — возможно, снимок заменён после сигнала.</div>';
+    }
+    html += '</div>';
+    if (d.ownSku) {
+      var o = d.ownSku;
+      html += '<div class="radar-card"><div class="radar-section-title">Наша позиция</div>' +
+        '<div class="radar-rows"><div>' + esc([o.brand, o.model].filter(Boolean).join(' ')) + '</div>' +
+        '<div>SKU: ' + esc(o.skuId || '') + (o.warehouse ? ' • склад: ' + esc(o.warehouse) : '') + '</div>' +
+        '<div>Остаток: <b>' + (o.stockQty == null ? '—' : esc(o.stockQty)) + '</b></div>' +
+        '</div></div>';
+    }
+    // Минимум — только если сервер его вернул (директор).
+    if (d.minimum != null) {
+      html += '<div class="radar-card"><div class="radar-section-title">Минимум</div>' +
+        '<div class="radar-rows"><div>Действующий минимум: <b>' + fmtMoneyKop(d.minimum.kop != null ? d.minimum.kop : d.minimum) + '</b></div>' +
+        (d.minimum.state ? '<div>Статус: ' + esc(d.minimum.state) + '</div>' : '') +
+        '</div><div class="radar-note">Минимум на позицию SKU|склад — только через снапшот 1С; сохранённый минимум действует на весь SKU.</div></div>';
+    }
+    var hist = d.history || [];
+    if (hist.length) {
+      html += '<div class="radar-card"><div class="radar-section-title">История решений</div>' +
+        hist.map(function (h) {
+          return '<div class="radar-rows"><div>' + esc(h.action || '') + ': ' + esc(h.fromStatus || '') + ' → ' + esc(h.toStatus || '') +
+            ' • ' + esc(h.by || '') + ' • ' + fmtRadarTime(h.atMs) +
+            (h.comment ? '<br>' + esc(h.comment) : '') + '</div></div>';
+        }).join('') + '</div>';
+    }
+    radarView.innerHTML = html;
+    window.scrollTo(0, 0);
+  }
+
+  function onRadarRecompute() {
+    if (radarBusy) return;
+    radarBusy = true;
+    radarPost('/api/radar/recompute', {}).then(function (res) {
+      radarBusy = false;
+      showToast(res.duplicate ? 'Пересчитано: новых сигналов нет' : 'Пересчитано: новых сигналов ' + (res.newSignalCount || 0));
+      radarSignalsByScope = {};
+      loadRadarSection('summary');
+    }).catch(function (err) {
+      radarBusy = false;
+      showToast('Пересчёт не удался: ' + (err && err.message ? err.message : 'ошибка'));
+    });
+  }
+
+  function onRadarAddRole() {
+    var idInput = document.getElementById('radarRoleId');
+    var sel = document.getElementById('radarRoleSelect');
+    var raw = idInput ? idInput.value.trim() : '';
+    var userId = parseInt(raw, 10);
+    if (!raw || isNaN(userId) || userId <= 0 || String(userId) !== raw) {
+      window.alert('Введите MAX id — целое число, например 368512287.');
+      return;
+    }
+    var role = sel ? sel.value : 'manager';
+    radarPost('/api/radar/roles', { userId: userId, role: role }).then(function (res) {
+      radarRoles = res.roles;
+      showToast(role === 'director' ? 'Добавлен как директор' : 'Добавлен как менеджер');
+      renderRadarAccess(radarContentEl());
+    }).catch(function (err) {
+      showToast('Не удалось добавить: ' + (err && err.message ? err.message : 'ошибка'));
+    });
+  }
+
+  function onRadarRemoveRole(userId) {
+    if (!window.confirm('Убрать пользователя ' + userId + ' из Радара?')) return;
+    radarPost('/api/radar/roles', { userId: parseInt(userId, 10), remove: true }).then(function (res) {
+      radarRoles = res.roles;
+      showToast('Пользователь убран');
+      renderRadarAccess(radarContentEl());
+    }).catch(function (err) {
+      showToast('Не удалось убрать: ' + (err && err.message ? err.message : 'ошибка'));
+    });
+  }
+
+  // Делегированный клик по вкладке Радар: разделы, карточки, решения,
+  // поиск товаров, история, доступ. Отдельных слушателей на каждую
+  // карточку нет — контент перерисовывается после каждого действия.
+  function onRadarClick(e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var sectionBtn = t.closest('[data-radar-section]');
+    if (sectionBtn) {
+      switchRadarSection(sectionBtn.getAttribute('data-radar-section'));
+      return;
+    }
+    var itemsTabBtn = t.closest('[data-radar-items-tab]');
+    if (itemsTabBtn) {
+      radarItemsTab = itemsTabBtn.getAttribute('data-radar-items-tab');
+      if (radarItemsTab === 'analog') refreshRadarItemsResults();
+      else loadRadarItemHistory();
+      return;
+    }
+    var actBtn = t.closest('[data-radar-action]');
+    if (!actBtn) return;
+    var action = actBtn.getAttribute('data-radar-action');
+    if (action === 'back') { closeRadarDetail(); return; }
+    if (action === 'search-items') { searchRadarItems(); return; }
+    if (action === 'select-item') {
+      radarSelectedSku = actBtn.getAttribute('data-sku');
+      radarSelectedWarehouse = actBtn.getAttribute('data-warehouse') || '';
+      radarItemsTab = '7';
+      loadRadarItemHistory();
+      return;
+    }
+    if (action === 'recompute') { onRadarRecompute(); return; }
+    if (action === 'add-role') { onRadarAddRole(); return; }
+    if (action === 'remove-role') { onRadarRemoveRole(actBtn.getAttribute('data-user')); return; }
+    var signalId = actBtn.getAttribute('data-signal');
+    if (!signalId) return;
+    if (action === 'detail') { openRadarSignal(signalId); return; }
+    if (action === 'source') { openRadarSource(signalId); return; }
+    if (['verified', 'wrong_match', 'escalate', 'snooze'].indexOf(action) !== -1) {
+      radarDecision(signalId, parseInt(actBtn.getAttribute('data-version'), 10) || 0, action);
+    }
+  }
+
+  radarView.addEventListener('click', onRadarClick);
+
   function showTab(name) {
     tab = name;
     // v9: из детального вида поста вкладки скрыты — при переключении
@@ -1235,17 +2044,34 @@
       listView.hidden = true;
       detailView.hidden = true;
       createView.hidden = true;
+      radarView.hidden = true;
       // v9: сначала хаб каналов; диалоги ВК — по тапу на карточку.
       // Сообщения грузятся лениво — только когда вкладка открыта впервые,
       // чтобы старт приложения не ждал медленный VK.
       if (!messagesLoaded) loadMessages();
       showMsgHub();
+    } else if (name === 'radar') {
+      // v10: Радар рынка — третья вкладка. Остальные виды прячутся,
+      // контент рендерит showRadar (разделы + данные с Worker).
+      filtersEl.hidden = true;
+      if (createBar) createBar.hidden = true;
+      listView.hidden = true;
+      detailView.hidden = true;
+      createView.hidden = true;
+      msgListView.hidden = true;
+      msgDetailView.hidden = true;
+      msgHubView.hidden = true;
+      msgChannelView.hidden = true;
+      showRadar();
     } else {
       // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
       // вкладки Посты (openCreatePanel), showList показывает кнопку.
       filtersEl.hidden = false;
       msgListView.hidden = true;
       msgDetailView.hidden = true;
+      msgHubView.hidden = true;
+      msgChannelView.hidden = true;
+      radarView.hidden = true;
       showList();
     }
     window.scrollTo(0, 0);
@@ -1259,6 +2085,7 @@
     if (createBar) createBar.hidden = true;
     msgListView.hidden = true;
     msgDetailView.hidden = true;
+    radarView.hidden = true;
     createView.hidden = false;
     if (mx && mx.BackButton) mx.BackButton.show();
     window.scrollTo(0, 0);
@@ -1387,6 +2214,12 @@
   }
 
   function goBack() {
+    if (tab === 'radar') {
+      // v10: из детали сигнала — в раздел Радара, из раздела — на Посты.
+      if (radarDetail) closeRadarDetail();
+      else showTab('posts');
+      return;
+    }
     if (tab === 'messages') {
       // v9: диалог → список ВК → хаб каналов → вкладка Посты.
       if (msgView === 'vk-detail') showMsgList();
@@ -1538,6 +2371,7 @@
     }
     var q = new URLSearchParams(window.location.search);
     if (startParam === 'messages' || q.get('tab') === 'messages') showTab('messages');
+    else if (startParam === 'radar' || q.get('tab') === 'radar') showTab('radar');
   } catch (e) {}
   loadPosts();
   // Сообщения грузятся лениво из showTab('messages'), а не на старте:

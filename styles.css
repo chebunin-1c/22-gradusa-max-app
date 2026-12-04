@@ -372,7 +372,9 @@ body {
 .tab { min-width: 0; }
 .post-title, .post-hook, .post-meta, .post-planned, .detail-card h2,
 .msg-text, .msg-counter, .create-hint, .stub-loader, .toast,
-.ch-name, .ch-desc, .channel-status-box {
+.ch-name, .ch-desc, .channel-status-box,
+.radar-card, .radar-rows, .radar-note, .radar-section-title,
+.radar-search input, .radar-search select {
   overflow-wrap: anywhere;
 }
 .post-text { overflow-wrap: anywhere; }
@@ -389,3 +391,39 @@ img { max-width: 100%; }
   /* Кнопки чуть компактнее (жалоба Юрия: «кнопки огромные»). */
   .btn { font-size: 15px; padding: 12px 8px; }
 }
+
+/* v10 (2026-12-04): Радар рынка (P3) — третья вкладка.
+   Карточки как у постов (.post-card), но без курсора-указателя:
+   действия — только кнопками. Кнопки решений — как .schedule-actions:
+   wrap + flex 1 1 140px (2 в ряд на 360px, наследие фикса v8). */
+.radar-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.radar-card {
+  background: var(--secondary-bg);
+  border-radius: 14px;
+  padding: 12px;
+  min-width: 0;
+}
+.radar-card + .radar-card { margin-top: 10px; }
+.radar-section-title { font-weight: 700; font-size: 16px; margin: 14px 0 8px; }
+.radar-card .radar-section-title { margin: 0 0 8px; }
+.radar-rows { font-size: 14px; margin-top: 6px; }
+.radar-rows > div { margin-top: 2px; }
+.radar-reasons { color: var(--hint); font-size: 13px; margin-top: 6px; }
+.radar-note { color: var(--hint); font-size: 13px; margin: 8px 0; }
+.radar-badge-row { margin-top: 6px; }
+.radar-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.radar-actions .btn { flex: 1 1 140px; font-size: 14px; padding: 10px 8px; }
+.radar-actions a.btn { text-align: center; text-decoration: none; display: block; }
+.radar-search { display: flex; gap: 8px; margin-top: 12px; }
+.radar-search input, .radar-search select {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--section-separator);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+}
+.radar-search .btn { flex: 0 0 auto; }
