@@ -3,6 +3,12 @@
    v5 (2026-12-03, ночная смена): вкладка «➕ Создать» (конструктор контента,
    POST /api/constructor-create) + блок расписания в карточке поста
    (POST /api/schedule, /api/unschedule, /api/publish-now).
+   v7 (2026-12-04): вкладка «Создать» убрана — форма конструктора живёт
+   панелью внутри вкладки Посты (кнопка «＋ Создать пост»); оптимистичные
+   лоадеры: заглушка «⏳ Генерируется…» после отправки заявки (опрос
+   /api/posts раз в 15 сек до появления нового черновика, таймаут 15 мин)
+   и бейдж «↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ» при перегенерации текста; бейдж
+   «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ» (статус с сервера) не тронут.
    Данные: только через Cloudflare Worker (GET /api/posts, /api/messages,
    /api/messages?peer_id=). Статичного posts.json в репозитории НЕТ —
    черновики нельзя светить публично (требование Юрия).
@@ -85,7 +91,7 @@
   var scheduleBtn = document.getElementById('scheduleBtn');
   var unscheduleBtn = document.getElementById('unscheduleBtn');
   var publishNowBtn = document.getElementById('publishNowBtn');
-  // v5: вкладка «Создать» (конструктор контента).
+  // v5: конструктор контента (v7: панель внутри вкладки Посты).
   var createView = document.getElementById('createView');
   var ctorTopic = document.getElementById('ctorTopic');
   var ctorTopicCount = document.getElementById('ctorTopicCount');
@@ -98,6 +104,16 @@
   var ctorCreateBtn = document.getElementById('ctorCreateBtn');
   var ctorRefs = []; // data URL (JPEG ≤1024 px, q0.8) референсов, до 10
   var ctorBusy = false;
+  // v7: оптимистичные лоадеры (только UI, без новых эндпоинтов).
+  var createBar = document.getElementById('createBar');
+  var openCreateBtn = document.getElementById('openCreateBtn');
+  var createBackBtn = document.getElementById('createBackBtn');
+  var pendingDraft = null; // {topic, knownNos:[...], startedAt, delayed}
+  var textRegen = null;    // {postNo, prevText, startedAt}
+  var imageRegen = null;   // {postNo, startedAt}
+  var pendingTimer = null; // общий интервал опроса /api/posts, 15 сек
+  var PENDING_POLL_MS = 15000;      // не чаще раза в 15 сек
+  var PENDING_TIMEOUT_MS = 15 * 60 * 1000; // ~15 мин — дальше «задержалась»
 
   var BADGE_CLASS = {
     'ЧЕРНОВИК': 'st-draft',
@@ -106,7 +122,8 @@
     'УТВЕРЖДЁН': 'st-approved',
     'ОПУБЛИКОВАН': 'st-published',
     'ЗАПЛАНИРОВАН': 'st-planned',
-    'КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ': 'st-regen'
+    'КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ': 'st-regen',
+    '↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ': 'st-regen'
   };
 
   function esc(s) {
@@ -148,6 +165,125 @@
   function badge(status) {
     var cls = BADGE_CLASS[status] || 'st-planned';
     return '<span class="badge ' + cls + '">' + esc(status) + '</span>';
+  }
+
+  // v7: дополнительные бейджи, которых нет в статусе с сервера:
+  // оптимистичный «↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ» (статус текста сервер
+  // не меняет — см. onSendRegenText). Бейдж картинки серверный
+  // («КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ») — он уже в badge(p.status).
+  function extraBadges(p) {
+    if (textRegen && textRegen.postNo === p.no) {
+      return ' ' + badge('↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ');
+    }
+    return '';
+  }
+
+  // v7: карточка-заглушка «⏳ Генерируется…» вверху списка постов.
+  // Показывается после отправки заявки конструктора, пока новый черновик
+  // не появился в /api/posts. delayed — через ~15 мин без черновика:
+  // без ложных ошибок, просто «задержалась, проверьте позже».
+  function stubHtml() {
+    if (!pendingDraft) return '';
+    if (pendingDraft.delayed) {
+      return '<article class="post-card generating-stub delayed" data-dismiss-stub="1">' +
+        '<div class="post-thumb placeholder">⏳</div>' +
+        '<div class="post-info">' +
+        '<div class="post-title">Генерация задержалась, проверьте позже</div>' +
+        '<div class="post-meta">' + esc(pendingDraft.topic) + '</div>' +
+        '<div class="post-hook">Нажмите на карточку, чтобы убрать её.</div>' +
+        '</div></article>';
+    }
+    return '<article class="post-card generating-stub">' +
+      '<div class="post-thumb placeholder">⏳</div>' +
+      '<div class="post-info">' +
+      '<div class="post-title">⏳ Генерируется…</div>' +
+      '<div class="post-meta">' + esc(pendingDraft.topic) + '</div>' +
+      '<div class="stub-loader"><span class="mini-spin"></span><span>ChatGPT пишет текст и рисует картинку — черновик появится здесь сам.</span></div>' +
+      '</div></article>';
+  }
+
+  // v7: общий опрос /api/posts для оптимистичных лоадеров (только UI).
+  // Тихий fetch без лоадера «Загрузка постов…», раз в 15 сек, пока есть
+  // хоть одна незавершённая операция. Проверяет три вещи:
+  //  - pendingDraft: появился ли пост с новым no (draft_id в posts.json
+  //    не попадает — новый черновик узнаём только по новому номеру);
+  //  - textRegen: изменился ли текст поста (перегенерация текста);
+  //  - imageRegen: ушёл ли статус «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ».
+  // Таймаут ~15 мин на каждую операцию — дальше «задержалась».
+  function pollPending() {
+    if (!pendingDraft && !textRegen && !imageRegen) { stopPendingPoll(); return; }
+    if (DEMO) { stopPendingPoll(); return; }
+    fetch(BACKEND_URL + '/api/posts', { cache: 'no-store', headers: initDataHeaders() })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        posts = data.posts || [];
+        postsGeneratedAt = data.generated_at || '';
+        renderCounter();
+        var now = Date.now();
+        var changed = false;
+        if (pendingDraft) {
+          var found = null;
+          for (var i = 0; i < posts.length; i++) {
+            if (pendingDraft.knownNos.indexOf(posts[i].no) === -1) { found = posts[i]; break; }
+          }
+          if (found) {
+            pendingDraft = null;
+            changed = true;
+            showToast('Черновик готов — пост № ' + found.no);
+          } else if (now - pendingDraft.startedAt > PENDING_TIMEOUT_MS) {
+            pendingDraft.delayed = true;
+            changed = true;
+          }
+        }
+        if (textRegen) {
+          var tp = null;
+          for (var j = 0; j < posts.length; j++) {
+            if (posts[j].no === textRegen.postNo) { tp = posts[j]; break; }
+          }
+          if (tp && tp.text && tp.text !== textRegen.prevText) {
+            textRegen = null;
+            changed = true;
+            if (current && current.no === tp.no) current.text = tp.text;
+            showToast('Текст поста № ' + (tp.no || '') + ' обновлён');
+          } else if (now - textRegen.startedAt > PENDING_TIMEOUT_MS) {
+            textRegen = null;
+            changed = true;
+            showToast('Перегенерация текста задержалась, проверьте позже');
+          }
+        }
+        if (imageRegen) {
+          var ip = null;
+          for (var k = 0; k < posts.length; k++) {
+            if (posts[k].no === imageRegen.postNo) { ip = posts[k]; break; }
+          }
+          if (ip && ip.status !== 'КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ') {
+            imageRegen = null;
+            changed = true;
+            if (current && current.no === ip.no) { current.status = ip.status; if (ip.image) current.image = ip.image; }
+            showToast('Картинка поста № ' + (ip.no || '') + ' обновлена');
+          } else if (now - imageRegen.startedAt > PENDING_TIMEOUT_MS) {
+            imageRegen = null;
+            changed = true;
+            showToast('Перегенерация картинки задержалась, проверьте позже');
+          }
+        }
+        if (!pendingDraft && !textRegen && !imageRegen) stopPendingPoll();
+        // Перерисовываем только когда что-то реально изменилось, чтобы
+        // тихий опрос не дёргал список каждые 15 сек.
+        if (changed && tab === 'posts') {
+          if (current) openPost(current.no); else renderList();
+        }
+      })
+      .catch(function () { /* тихий опрос: ошибка одного тика — просто ждём следующий */ });
+  }
+
+  function startPendingPoll() {
+    if (pendingTimer) return;
+    pendingTimer = setInterval(pollPending, PENDING_POLL_MS);
+  }
+
+  function stopPendingPoll() {
+    if (pendingTimer) { clearInterval(pendingTimer); pendingTimer = null; }
   }
 
   // v5: строка расписания под бейджем ЗАПЛАНИРОВАН: «📅 04.12 09:00 • ВК».
@@ -227,11 +363,14 @@
     var shown = posts.filter(function (p) {
       return filter === 'all' || groupOf(p.status) === filter;
     });
-    if (!shown.length) {
+    // v7: заглушка «⏳ Генерируется…» — всегда вверху списка, пока идёт
+    // генерация нового черновика (даже если постов в фильтре нет).
+    var stub = stubHtml();
+    if (!shown.length && !stub) {
       listView.innerHTML = '<p class="empty">В этой группе постов пока нет.</p>';
       return;
     }
-    listView.innerHTML = shown.map(function (p) {
+    listView.innerHTML = stub + shown.map(function (p) {
       var thumb = p.image
         ? '<img class="post-thumb" src="' + esc(p.image) + '?v=' + encodeURIComponent(postsGeneratedAt || '') + '" alt="" loading="lazy">'
         : '<div class="post-thumb placeholder">22°</div>';
@@ -240,10 +379,17 @@
         '<div class="post-title">№ ' + esc(p.no) + ' — ' + esc(p.title) + '</div>' +
         '<div class="post-meta">Неделя ' + p.week + ', ' + esc(p.day) + ' • ' + esc(p.rubric) + '</div>' +
         (p.hook ? '<div class="post-hook">«' + esc(p.hook) + '»</div>' : '') +
-        badge(p.status) + plannedLine(p) +
+        badge(p.status) + extraBadges(p) + plannedLine(p) +
         '</div></article>';
     }).join('');
     Array.prototype.forEach.call(listView.querySelectorAll('.post-card'), function (card) {
+      // v7: заглушка без data-no не открывается; задержанную заглушку
+      // клик убирает.
+      if (card.getAttribute('data-dismiss-stub')) {
+        card.addEventListener('click', function () { pendingDraft = null; renderList(); });
+        return;
+      }
+      if (!card.getAttribute('data-no')) return;
       card.addEventListener('click', function () { openPost(card.getAttribute('data-no')); });
     });
   }
@@ -253,6 +399,8 @@
     detailView.hidden = true;
     createView.hidden = true;
     listView.hidden = false;
+    filtersEl.hidden = false;
+    if (createBar) createBar.hidden = false;
     reviseBox.hidden = true;
     commentInput.value = '';
     imageBox.hidden = true;
@@ -290,7 +438,7 @@
     detailCard.innerHTML =
       '<div class="post-meta">№ ' + esc(p.no) + ' • Неделя ' + p.week + ', ' + esc(p.day) +
       ' • ' + esc(p.rubric) + '</div>' +
-      '<h2>' + esc(p.title) + '</h2>' + badge(p.status) + img + text;
+      '<h2>' + esc(p.title) + '</h2>' + badge(p.status) + extraBadges(p) + img + text;
 
     var hasText = !!p.text;
     approveBtn.disabled = !hasText;
@@ -580,6 +728,10 @@
         imageCommentInput.value = '';
         renderCounter();
         openPost(current.no); // перерисовать карточку с новым статусом
+        // v7: серверный бейдж «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ» уже виден;
+        // опрос снимет его сам, когда статус вернётся (картинка готова).
+        imageRegen = { postNo: current.no, startedAt: Date.now() };
+        startPendingPoll();
         showToast('Картинка перегенерируется — обновлю, как будет готова');
       })
       .catch(function (err) {
@@ -636,6 +788,12 @@
         if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
         regenTextBox.hidden = true;
         regenTextCommentInput.value = '';
+        // v7: статус текста сервер не меняет — показываем оптимистичный
+        // бейдж «↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ»; опрос снимет его, когда текст
+        // поста изменится в /api/posts.
+        textRegen = { postNo: current.no, prevText: current.text || '', startedAt: Date.now() };
+        startPendingPoll();
+        openPost(current.no); // перерисовать карточку с бейджем
         showToast('Текст перегенерируется — обновлю, как будет готов');
       })
       .catch(function (err) {
@@ -909,6 +1067,7 @@
     });
     if (name === 'messages') {
       filtersEl.hidden = true;
+      if (createBar) createBar.hidden = true;
       listView.hidden = true;
       detailView.hidden = true;
       createView.hidden = true;
@@ -918,15 +1077,9 @@
       // чтобы старт приложения не ждал медленный VK.
       if (!messagesLoaded) loadMessages();
       else showMsgList();
-    } else if (name === 'create') {
-      filtersEl.hidden = true;
-      listView.hidden = true;
-      detailView.hidden = true;
-      msgListView.hidden = true;
-      msgDetailView.hidden = true;
-      createView.hidden = false;
-      if (mx && mx.BackButton) mx.BackButton.hide();
     } else {
+      // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
+      // вкладки Посты (openCreatePanel), showList показывает кнопку.
       filtersEl.hidden = false;
       msgListView.hidden = true;
       msgDetailView.hidden = true;
@@ -935,7 +1088,21 @@
     window.scrollTo(0, 0);
   }
 
-  /* --- v5: конструктор контента («➕ Создать»).
+  // v7: форма конструктора — панель внутри вкладки Посты.
+  function openCreatePanel() {
+    listView.hidden = true;
+    detailView.hidden = true;
+    filtersEl.hidden = true;
+    if (createBar) createBar.hidden = true;
+    msgListView.hidden = true;
+    msgDetailView.hidden = true;
+    createView.hidden = false;
+    if (mx && mx.BackButton) mx.BackButton.show();
+    window.scrollTo(0, 0);
+  }
+
+  /* --- v5: конструктор контента (v7: панель внутри вкладки Посты,
+     кнопка «＋ Создать пост»; отдельной вкладки «Создать» больше нет).
      Тема/сценарий 10..2000 знаков, сети (ВК; Instagram — disabled,
      «требует подключения», см. комментарий в index.html), до 10
      картинок-референсов: даунскейл на canvas до 1024 px, JPEG q0.8,
@@ -1028,12 +1195,23 @@
     })
       .then(function (data) {
         showToast('Принял, генерирую черновик…');
+        var sentTopic = topic;
         ctorTopic.value = '';
         ctorTopicCount.textContent = '0';
         ctorRefs = [];
         renderCtorRefs();
-        showTab('posts');
-        loadPosts();
+        // v7: форма закрывается, вверху списка — заглушка «⏳ Генерируется…»;
+        // опрос /api/posts (раз в 15 сек) заменит её реальным черновиком,
+        // как только он появится. loadPosts() тут не зовём — он стёр бы
+        // заглушку лоадером «Загрузка постов…».
+        pendingDraft = {
+          topic: sentTopic.length > 120 ? sentTopic.slice(0, 120) + '…' : sentTopic,
+          knownNos: posts.map(function (p) { return p.no; }),
+          startedAt: Date.now(),
+          delayed: false
+        };
+        startPendingPoll();
+        showList();
       })
       .catch(function (err) {
         window.alert('Не создано: ' + (err && err.message ? err.message : err));
@@ -1047,8 +1225,7 @@
 
   function goBack() {
     if (tab === 'messages') showMsgList();
-    else if (tab === 'create') showTab('posts');
-    else showList();
+    else showList(); // вкладка Посты: и из панели создания, и из карточки — в список
   }
 
   filtersEl.addEventListener('click', function (e) {
@@ -1092,6 +1269,9 @@
     renderCtorRefs();
   });
   ctorCreateBtn.addEventListener('click', onCtorCreate);
+  // v7: панель создания — внутри вкладки Посты.
+  openCreateBtn.addEventListener('click', openCreatePanel);
+  createBackBtn.addEventListener('click', showList);
   cancelImageBtn.addEventListener('click', function () {
     imageBox.hidden = true;
     imageCommentInput.value = '';

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -23,8 +23,12 @@
   <nav class="tabs" id="tabs">
     <button data-tab="posts" class="tab active">📋 Посты</button>
     <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
-    <button data-tab="create" class="tab">➕ Создать</button>
   </nav>
+
+  <!-- v7: кнопка создания поста — на странице Постов, вкладки «Создать» больше нет. -->
+  <div id="createBar" class="create-bar">
+    <button id="openCreateBtn" class="btn btn-approve create-open-btn">＋ Создать пост</button>
+  </div>
 
   <nav class="filters" id="filters">
     <button data-filter="all" class="chip active">Все</button>
@@ -84,7 +88,9 @@
     </div>
   </main>
 
+  <!-- v7: форма конструктора — панель внутри вкладки Посты (не отдельная вкладка). -->
   <main id="createView" class="detail-view" hidden>
+    <button id="createBackBtn" class="back-btn">← Все посты</button>
     <h2>➕ Создать пост</h2>
     <p class="create-hint">Опишите тему или сценарий — текст и картинку сгенерирует ChatGPT, черновик появится в списке постов.</p>
     <div class="revise-box">
@@ -129,11 +135,8 @@
     </div>
   </main>
 
-  <footer class="app-footer">
-    <p>Ритм: вечером — готовый пост, утром — утверждение перед публикацией. Без статуса «УТВЕРЖДЁН» пост не выходит. Сообщения группы обновляются каждые несколько минут; о новых бот пишет в чат.</p>
-  </footer>
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
