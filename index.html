@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=9">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
 <div id="app">
-  <header class="app-header">
+  <header class="app-header" id="appHeader">
     <h1>22° — контент</h1>
     <p class="subtitle">Посты ВК и сообщения группы — всё в одном месте.</p>
     <p class="counter" id="counter"></p>
@@ -82,6 +82,7 @@
       </div>
       <div class="schedule-actions">
         <button id="scheduleBtn" class="btn btn-approve">Запланировать</button>
+        <button id="rescheduleBtn" class="btn btn-approve" hidden>Изменить расписание</button>
         <button id="unscheduleBtn" class="btn btn-ghost">Снять расписание</button>
         <button id="publishNowBtn" class="btn btn-revise">🚀 Выложить сейчас</button>
       </div>
@@ -115,6 +116,16 @@
     <button id="ctorCreateBtn" class="btn btn-approve ctor-create-btn">Создать черновик</button>
   </main>
 
+  <!-- v9: хаб каналов сообщений (MAX, Instagram, WhatsApp, Группа ВК). -->
+  <main id="msgHubView" class="list-view" hidden></main>
+
+  <button id="msgHubBackBtn" class="back-btn" hidden>← Каналы сообщений</button>
+
+  <main id="msgChannelView" class="detail-view" hidden>
+    <button id="msgChannelBackBtn" class="back-btn">← Каналы сообщений</button>
+    <div id="msgChannelCard" class="detail-card"></div>
+  </main>
+
   <main id="msgListView" class="list-view" hidden></main>
 
   <main id="msgDetailView" class="detail-view" hidden>
@@ -137,6 +148,6 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

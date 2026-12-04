@@ -9,6 +9,12 @@
    /api/posts раз в 15 сек до появления нового черновика, таймаут 15 мин)
    и бейдж «↻ ТЕКСТ НА ПЕРЕГЕНЕРАЦИИ» при перегенерации текста; бейдж
    «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ» (статус с сервера) не тронут.
+   v9 (2026-12-04): детальный вид поста без шапки списка (вкладки,
+   «Создать пост», фильтры скрываются); вкладка «Сообщения» — хаб каналов
+   (MAX, Instagram, WhatsApp, Группа ВК; подключён только ВК);
+   в списке постов дата публикации вместо «неделя N, день» + кнопка
+   «Изменить расписание» у запланированного поста (тот же /api/schedule,
+   поллер перезаписывает строки — дублей нет).
    Данные: только через Cloudflare Worker (GET /api/posts, /api/messages,
    /api/messages?peer_id=). Статичного posts.json в репозитории НЕТ —
    черновики нельзя светить публично (требование Юрия).
@@ -44,6 +50,7 @@
   var listView = document.getElementById('listView');
   var detailView = document.getElementById('detailView');
   var detailCard = document.getElementById('detailCard');
+  var appHeader = document.getElementById('appHeader');
   var counterEl = document.getElementById('counter');
   var filtersEl = document.getElementById('filters');
   var demoNote = document.getElementById('demoNote');
@@ -68,6 +75,13 @@
   var tabsEl = document.getElementById('tabs');
   var msgBadge = document.getElementById('msgBadge');
   var msgListView = document.getElementById('msgListView');
+  var msgHubView = document.getElementById('msgHubView');
+  var msgHubBackBtn = document.getElementById('msgHubBackBtn');
+  var msgChannelView = document.getElementById('msgChannelView');
+  var msgChannelBackBtn = document.getElementById('msgChannelBackBtn');
+  var msgChannelCard = document.getElementById('msgChannelCard');
+  var msgView = 'hub'; // v9: 'hub' | 'vk' | 'vk-detail' | 'channel'
+  var msgLoadError = false; // v9: /api/messages не загрузился
   var msgDetailView = document.getElementById('msgDetailView');
   var msgDetailCard = document.getElementById('msgDetailCard');
   var msgHistory = document.getElementById('msgHistory');
@@ -89,6 +103,7 @@
   var schedVk = document.getElementById('schedVk');
   var schedIg = document.getElementById('schedIg');
   var scheduleBtn = document.getElementById('scheduleBtn');
+  var rescheduleBtn = document.getElementById('rescheduleBtn');
   var unscheduleBtn = document.getElementById('unscheduleBtn');
   var publishNowBtn = document.getElementById('publishNowBtn');
   // v5: конструктор контента (v7: панель внутри вкладки Посты).
@@ -286,18 +301,33 @@
     if (pendingTimer) { clearInterval(pendingTimer); pendingTimer = null; }
   }
 
-  // v5: строка расписания под бейджем ЗАПЛАНИРОВАН: «📅 04.12 09:00 • ВК».
-  // Читается защитно: нет publish_at/publish_to — строка не показывается.
-  function plannedLine(p) {
-    if (p.status !== 'ЗАПЛАНИРОВАН' || !p.publish_at) return '';
-    var d = new Date(p.publish_at);
+  // v9: дата+время публикации из publish_at (ISO), «ДД.ММ ЧЧ:ММ»
+  // в локальном времени браузера. Невалидное/пустое — ''.
+  function fmtPublishAt(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
     if (isNaN(d.getTime())) return '';
     var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // v9: строка даты в мета-информации поста: либо конкретная дата+время
+  // публикации, либо «Не запланирована дата» (вместо «неделя N, день»).
+  function postDateLine(p) {
+    var dt = fmtPublishAt(p.publish_at);
+    return dt ? '📅 ' + dt : 'Не запланирована дата';
+  }
+
+  // v5: строка расписания под бейджем ЗАПЛАНИРОВАН. v9: дата теперь живёт
+  // в мета-строке поста (postDateLine), поэтому здесь — только сети,
+  // без дубля даты. Читается защитно: нет publish_at — строка не показывается.
+  function plannedLine(p) {
+    if (p.status !== 'ЗАПЛАНИРОВАН' || !fmtPublishAt(p.publish_at)) return '';
     var nets = (p.publish_to && p.publish_to.length ? p.publish_to : ['vk']).map(function (n) {
       return n === 'instagram' ? 'Instagram' : 'ВК';
     }).join(', ');
-    return '<div class="post-planned">📅 ' + pad(d.getDate()) + '.' + pad(d.getMonth() + 1) +
-      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ' • ' + esc(nets) + '</div>';
+    return '<div class="post-planned">Сети: ' + esc(nets) + '</div>';
   }
 
   function netNames(networks) {
@@ -377,7 +407,7 @@
       return '<article class="post-card" data-no="' + esc(p.no) + '">' + thumb +
         '<div class="post-info">' +
         '<div class="post-title">№ ' + esc(p.no) + ' — ' + esc(p.title) + '</div>' +
-        '<div class="post-meta">Неделя ' + p.week + ', ' + esc(p.day) + ' • ' + esc(p.rubric) + '</div>' +
+        '<div class="post-meta">' + postDateLine(p) + ' • ' + esc(p.rubric) + '</div>' +
         (p.hook ? '<div class="post-hook">«' + esc(p.hook) + '»</div>' : '') +
         badge(p.status) + extraBadges(p) + plannedLine(p) +
         '</div></article>';
@@ -400,6 +430,9 @@
     createView.hidden = true;
     listView.hidden = false;
     filtersEl.hidden = false;
+    // v9: возврат из детального вида — шапка списка снова видна.
+    if (appHeader) appHeader.hidden = false;
+    tabsEl.hidden = false;
     if (createBar) createBar.hidden = false;
     reviseBox.hidden = true;
     commentInput.value = '';
@@ -421,6 +454,12 @@
     current = p;
     listView.hidden = true;
     detailView.hidden = false;
+    // v9: в детальном виде — только пост и кнопка «Назад»: шапка списка
+    // (заголовок со счётчиком, вкладки, «＋ Создать пост», фильтры) скрывается.
+    if (appHeader) appHeader.hidden = true;
+    tabsEl.hidden = true;
+    if (createBar) createBar.hidden = true;
+    filtersEl.hidden = true;
     reviseBox.hidden = true;
     commentInput.value = '';
     imageBox.hidden = true;
@@ -436,7 +475,7 @@
       : '<div class="post-text no-text">Текст ещё не написан. Тема: ' + esc(p.topic) +
         '. Угол: ' + esc(p.angle) + '. Утвердить можно, когда появится текст.</div>';
     detailCard.innerHTML =
-      '<div class="post-meta">№ ' + esc(p.no) + ' • Неделя ' + p.week + ', ' + esc(p.day) +
+      '<div class="post-meta">№ ' + esc(p.no) + ' • ' + postDateLine(p) +
       ' • ' + esc(p.rubric) + '</div>' +
       '<h2>' + esc(p.title) + '</h2>' + badge(p.status) + extraBadges(p) + img + text;
 
@@ -486,6 +525,9 @@
     schedVk.checked = nets.indexOf('vk') !== -1;
     schedIg.checked = nets.indexOf('instagram') !== -1;
     scheduleBtn.hidden = (p.status !== 'УТВЕРЖДЁН');
+    // v9: у запланированного поста — «Изменить расписание» (тот же
+    // /api/schedule; поллер перезаписывает дату/время — дублей нет).
+    rescheduleBtn.hidden = (p.status !== 'ЗАПЛАНИРОВАН');
     unscheduleBtn.hidden = (p.status !== 'ЗАПЛАНИРОВАН');
     publishNowBtn.hidden = !(p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН');
   }
@@ -514,8 +556,13 @@
       });
   }
 
+  // v5: планирование публикации. v9: тот же вызов работает и как
+  // «Изменить расписание» для уже запланированного поста (кнопка
+  // rescheduleBtn): Worker + поллер перезаписывают дату/время и сети,
+  // дублей расписания не создаётся.
   function onSchedule() {
     if (!current || busy) return;
+    var wasPlanned = current.status === 'ЗАПЛАНИРОВАН';
     var dateVal = schedDate.value;
     var timeVal = schedTime.value || '09:00';
     if (!dateVal) {
@@ -550,9 +597,11 @@
         current.publish_to = networks;
         renderCounter();
         openPost(current.no);
-        showToast('Пост № ' + current.no + ' запланирован: ' +
-          schedDate.value.split('-').reverse().join('.') + ' ' + timeVal +
-          ' • ' + netNames(networks));
+        var when = schedDate.value.split('-').reverse().join('.') + ' ' + timeVal +
+          ' • ' + netNames(networks);
+        showToast(wasPlanned
+          ? 'Расписание поста № ' + current.no + ' изменено: ' + when
+          : 'Пост № ' + current.no + ' запланирован: ' + when);
       })
       .catch(function (err) {
         window.alert('Не запланировано: ' + (err && err.message ? err.message : err));
@@ -806,6 +855,109 @@
 
   /* --- Сообщения группы ВК --- */
 
+  // v9: хаб каналов сообщений. Подключена только Группа ВКонтакте
+  // (диалоги из /api/messages). MAX, Instagram и WhatsApp — каналы
+  // входящих сообщений клиентов пока НЕ подключены: карточки показывают
+  // честный статус и что нужно для подключения, фальшивых диалогов нет.
+  var CHANNELS = [
+    { id: 'max', name: 'MAX', connected: false,
+      need: 'Настроить входящий канал: подключить бота к входящим сообщениям клиентов.' },
+    { id: 'instagram', name: 'Instagram', connected: false,
+      need: 'Связать бизнес-аккаунт Instagram через Meta Accounts Center.' },
+    { id: 'whatsapp', name: 'WhatsApp', connected: false,
+      need: 'Подключить номер / WhatsApp Business.' },
+    { id: 'vk', name: 'Группа ВКонтакте', connected: true, need: '' }
+  ];
+
+  // Иконки каналов — inline SVG (не эмодзи). Квадрат 48×48, фирменный цвет.
+  function channelIcon(id) {
+    if (id === 'max') {
+      return '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#6C4CF1"/><text x="24" y="29" text-anchor="middle" font-size="13" font-weight="700" fill="#fff" font-family="inherit">MAX</text></svg>';
+    }
+    if (id === 'instagram') {
+      return '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#E1306C"/><g transform="translate(12,12)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></g></svg>';
+    }
+    if (id === 'whatsapp') {
+      return '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#25D366"/><g transform="translate(12,12)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></g></svg>';
+    }
+    return '<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#0077FF"/><text x="24" y="29" text-anchor="middle" font-size="14" font-weight="700" fill="#fff" font-family="inherit">VK</text></svg>';
+  }
+
+  function renderMsgHub() {
+    if (DEMO) {
+      msgHubView.innerHTML = '<p class="empty">Откройте приложение в MAX — каналы сообщений видны только там.</p>';
+      return;
+    }
+    var html = '<p class="msg-counter">Каналы сообщений клиентов</p><div class="channel-grid">' +
+      CHANNELS.map(function (ch) {
+        var statusLine, desc;
+        if (ch.id === 'vk') {
+          if (msgLoadError) {
+            statusLine = '<div class="ch-status off">Не удалось загрузить</div>';
+            desc = '<div class="ch-desc">Проверьте бэкенд и откройте вкладку ещё раз.</div>';
+          } else if (!messagesLoaded) {
+            statusLine = '<div class="ch-status ok">Подключено</div>';
+            desc = '<div class="ch-desc">Загрузка диалогов…</div>';
+          } else {
+            statusLine = '<div class="ch-status ok">Подключено' +
+              (unreadTotal > 0 ? ' • непрочитанных: ' + unreadTotal : '') + '</div>';
+            desc = '<div class="ch-desc">Диалогов: ' + conversations.length + '</div>';
+          }
+        } else {
+          statusLine = '<div class="ch-status off">Не подключено</div>';
+          desc = '<div class="ch-desc">' + esc(ch.need) + '</div>';
+        }
+        return '<article class="channel-card" data-channel="' + ch.id + '">' +
+          '<span class="ch-icon">' + channelIcon(ch.id) + '</span>' +
+          '<div class="ch-name">' + esc(ch.name) + '</div>' +
+          statusLine + desc + '</article>';
+      }).join('') + '</div>';
+    msgHubView.innerHTML = html;
+    Array.prototype.forEach.call(msgHubView.querySelectorAll('.channel-card'), function (card) {
+      card.addEventListener('click', function () {
+        var id = card.getAttribute('data-channel');
+        if (id === 'vk') showMsgList();
+        else showMsgChannel(id);
+      });
+    });
+  }
+
+  function showMsgHub() {
+    msgView = 'hub';
+    currentConv = null;
+    msgListView.hidden = true;
+    msgDetailView.hidden = true;
+    msgChannelView.hidden = true;
+    msgHubView.hidden = false;
+    msgHubBackBtn.hidden = true;
+    replyInput.value = '';
+    draftBox.hidden = true;
+    draftCommentInput.value = '';
+    if (mx && mx.BackButton) mx.BackButton.hide();
+    renderMsgHub();
+  }
+
+  function showMsgChannel(id) {
+    var ch = null;
+    for (var i = 0; i < CHANNELS.length; i++) { if (CHANNELS[i].id === id) { ch = CHANNELS[i]; break; } }
+    if (!ch || ch.connected) return;
+    msgView = 'channel';
+    msgHubView.hidden = true;
+    msgListView.hidden = true;
+    msgDetailView.hidden = true;
+    msgHubBackBtn.hidden = true;
+    msgChannelView.hidden = false;
+    msgChannelCard.innerHTML =
+      '<span class="ch-icon">' + channelIcon(ch.id) + '</span>' +
+      '<h2>' + esc(ch.name) + '</h2>' +
+      '<span class="badge st-pending">Не подключено</span>' +
+      '<div class="channel-status-box"><h3>Что нужно для подключения</h3>' +
+      '<div class="ch-desc">' + esc(ch.need) + '</div></div>' +
+      '<p class="empty">Пока канал не подключён, сообщения клиентов сюда не приходят — диалогов здесь нет.</p>';
+    if (mx && mx.BackButton) mx.BackButton.show();
+    window.scrollTo(0, 0);
+  }
+
   function renderMsgBadge() {
     msgBadge.hidden = !(unreadTotal > 0);
     msgBadge.textContent = unreadTotal > 99 ? '99+' : String(unreadTotal);
@@ -844,13 +996,17 @@
   }
 
   function showMsgList() {
+    msgView = 'vk';
     currentConv = null;
     msgDetailView.hidden = true;
+    msgChannelView.hidden = true;
+    msgHubView.hidden = true;
     msgListView.hidden = false;
+    msgHubBackBtn.hidden = false;
     replyInput.value = '';
     draftBox.hidden = true;
     draftCommentInput.value = '';
-    if (mx && mx.BackButton) mx.BackButton.hide();
+    if (mx && mx.BackButton) mx.BackButton.show();
     renderMsgList();
   }
 
@@ -861,7 +1017,11 @@
     }
     if (!c) return;
     currentConv = c;
+    msgView = 'vk-detail';
     msgListView.hidden = true;
+    msgHubView.hidden = true;
+    msgChannelView.hidden = true;
+    msgHubBackBtn.hidden = true;
     msgDetailView.hidden = false;
     replyInput.value = '';
     draftBox.hidden = true;
@@ -1062,6 +1222,10 @@
 
   function showTab(name) {
     tab = name;
+    // v9: из детального вида поста вкладки скрыты — при переключении
+    // вкладок шапка возвращается (напрямую сюда не попасть, но на всякий случай).
+    if (appHeader) appHeader.hidden = false;
+    tabsEl.hidden = false;
     Array.prototype.forEach.call(tabsEl.querySelectorAll('.tab'), function (b) {
       b.classList.toggle('active', b.getAttribute('data-tab') === name);
     });
@@ -1071,12 +1235,11 @@
       listView.hidden = true;
       detailView.hidden = true;
       createView.hidden = true;
-      msgListView.hidden = false;
-      msgDetailView.hidden = true;
+      // v9: сначала хаб каналов; диалоги ВК — по тапу на карточку.
       // Сообщения грузятся лениво — только когда вкладка открыта впервые,
       // чтобы старт приложения не ждал медленный VK.
       if (!messagesLoaded) loadMessages();
-      else showMsgList();
+      showMsgHub();
     } else {
       // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
       // вкладки Посты (openCreatePanel), showList показывает кнопку.
@@ -1224,7 +1387,12 @@
   }
 
   function goBack() {
-    if (tab === 'messages') showMsgList();
+    if (tab === 'messages') {
+      // v9: диалог → список ВК → хаб каналов → вкладка Посты.
+      if (msgView === 'vk-detail') showMsgList();
+      else if (msgView === 'vk' || msgView === 'channel') showMsgHub();
+      else showTab('posts');
+    }
     else showList(); // вкладка Посты: и из панели создания, и из карточки — в список
   }
 
@@ -1246,6 +1414,8 @@
 
   backBtn.addEventListener('click', showList);
   msgBackBtn.addEventListener('click', showMsgList);
+  msgHubBackBtn.addEventListener('click', showMsgHub);
+  msgChannelBackBtn.addEventListener('click', showMsgHub);
   approveBtn.addEventListener('click', onApprove);
   reviseBtn.addEventListener('click', onRevise);
   sendReviseBtn.addEventListener('click', onSendRevise);
@@ -1258,6 +1428,7 @@
     regenTextCommentInput.value = '';
   });
   scheduleBtn.addEventListener('click', onSchedule);
+  rescheduleBtn.addEventListener('click', onSchedule);
   unscheduleBtn.addEventListener('click', onUnschedule);
   publishNowBtn.addEventListener('click', onPublishNow);
   ctorTopic.addEventListener('input', function () {
@@ -1317,8 +1488,12 @@
       conversations = [];
       unreadTotal = 0;
       messagesLoaded = true;
+      msgLoadError = false;
       renderMsgBadge();
-      if (tab === 'messages') renderMsgList();
+      if (tab === 'messages') {
+        if (msgView === 'hub') renderMsgHub();
+        else if (msgView === 'vk') renderMsgList();
+      }
       return;
     }
     msgListView.innerHTML = loadingHtml('Загрузка сообщений…');
@@ -1331,16 +1506,24 @@
         conversations = data.conversations || [];
         unreadTotal = data.unread_total || 0;
         messagesLoaded = true;
+        msgLoadError = false;
         renderMsgBadge();
-        if (tab === 'messages') renderMsgList();
+        if (tab === 'messages') {
+          if (msgView === 'hub') renderMsgHub();
+          else if (msgView === 'vk') renderMsgList();
+        }
       })
       .catch(function () {
         conversations = [];
         unreadTotal = 0;
         messagesLoaded = false;
+        msgLoadError = true;
         renderMsgBadge();
         if (tab === 'messages') {
-          msgListView.innerHTML = '<p class="empty">Не удалось загрузить сообщения. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+          if (msgView === 'hub') renderMsgHub();
+          else if (msgView === 'vk') {
+            msgListView.innerHTML = '<p class="empty">Не удалось загрузить сообщения. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+          }
         }
       });
   }

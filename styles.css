@@ -328,6 +328,36 @@ body {
   text-align: center;
 }
 
+/* v9 (2026-12-04): хаб каналов сообщений — 4 карточки с иконками.
+   Подключена только Группа ВКонтакте; MAX, Instagram и WhatsApp
+   показывают честный статус «Не подключено». */
+.channel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.channel-card {
+  background: var(--secondary-bg);
+  border-radius: 14px;
+  padding: 14px 10px;
+  cursor: pointer;
+  text-align: center;
+  min-width: 0;
+}
+.channel-card:active { opacity: 0.7; }
+.ch-icon { display: block; width: 48px; height: 48px; margin: 0 auto 8px; }
+.ch-icon svg { width: 48px; height: 48px; display: block; }
+.ch-name { font-weight: 600; font-size: 15px; }
+.ch-status { font-size: 12px; font-weight: 600; margin-top: 4px; }
+.ch-status.ok { color: #166534; }
+.ch-status.off { color: #92400e; }
+.ch-desc { color: var(--hint); font-size: 13px; margin-top: 4px; }
+.channel-status-box {
+  background: var(--secondary-bg);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 12px;
+}
+.channel-status-box h3 { margin: 0 0 6px; font-size: 16px; }
+#msgChannelCard .ch-icon { margin: 8px auto; }
+#msgChannelCard h2 { font-size: 19px; margin: 6px 0; }
+
 /* v8 (2026-12-04): мобильная вёрстка — ноль горизонтального скролла на 320–430px.
    Причины, найденные рендером в headless Chromium (360px и 320px, реальные
    данные из posts.json + стресс-пост с длинной ссылкой/хуком):
@@ -341,7 +371,8 @@ body {
 .btn { min-width: 0; }
 .tab { min-width: 0; }
 .post-title, .post-hook, .post-meta, .post-planned, .detail-card h2,
-.msg-text, .msg-counter, .create-hint, .stub-loader, .toast {
+.msg-text, .msg-counter, .create-hint, .stub-loader, .toast,
+.ch-name, .ch-desc, .channel-status-box {
   overflow-wrap: anywhere;
 }
 .post-text { overflow-wrap: anywhere; }
