@@ -327,3 +327,34 @@ body {
   max-width: 90vw;
   text-align: center;
 }
+
+/* v8 (2026-12-04): мобильная вёрстка — ноль горизонтального скролла на 320–430px.
+   Причины, найденные рендером в headless Chromium (360px и 320px, реальные
+   данные из posts.json + стресс-пост с длинной ссылкой/хуком):
+   1) .actions (кнопки карточки поста) — flex без wrap: 4 кнопки в ряд
+      растягивали страницу до 516px при ширине экрана 360px.
+   2) Длинные строки без пробелов (ссылки, хэштеги, хуки) в .post-hook
+      и других текстовых блоках не переносились и раздвигали документ
+      (список постов — до 623px при ширине 360px). */
+.actions { flex-wrap: wrap; }
+.actions .btn { flex: 1 1 140px; min-width: 0; }
+.btn { min-width: 0; }
+.tab { min-width: 0; }
+.post-title, .post-hook, .post-meta, .post-planned, .detail-card h2,
+.msg-text, .msg-counter, .create-hint, .stub-loader, .toast {
+  overflow-wrap: anywhere;
+}
+.post-text { overflow-wrap: anywhere; }
+img { max-width: 100%; }
+.revise-box input[type="file"] { max-width: 100%; }
+.schedule-row label { min-width: 0; }
+.schedule-row input { min-width: 0; max-width: 100%; }
+
+@media (max-width: 380px) {
+  /* На узких телефонах дата/время планировщика — в столбик на всю ширину. */
+  .schedule-row { flex-direction: column; }
+  .schedule-row label { width: 100%; }
+  .schedule-row input { width: 100%; }
+  /* Кнопки чуть компактнее (жалоба Юрия: «кнопки огромные»). */
+  .btn { font-size: 15px; padding: 12px 8px; }
+}
