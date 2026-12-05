@@ -26,6 +26,17 @@
    выбор JSON-файла снапшота + POST /api/radar/import-1c; результат —
    snapshotId, число позиций и новых сигналов; повтор — без пересчёта
    (идемпотентность по хешу снапшота на сервере).
+   v12 (2026-12-05, Календарь публикаций, п.1 плана max-bot-features-7):
+   вид «Календарь» внутри вкладки Посты (переключатель «Список /
+   Календарь», новых вкладок нет): режимы «Недели плана» (селектор
+   недели 1–4, 7 ячеек Пн–Вс из полей week/day; пост конструктора —
+   в «Без дня») и «По датам» (текущая календарная неделя Asia/Irkutsk
+   из publish_at; без publish_at — «Без даты»). Чистая клиентская
+   логика: groupPostsByWeek / groupPostsByDate. Новых эндпоинтов,
+   ключей KV и изменений в поллере/кронах нет. Коллизия статуса
+   ЗАПЛАНИРОВАН у слотов без текста обходится только клиентской
+   проверкой (file == null && text == null → пометка «нет текста»);
+   статусы на сервере не меняются.
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -57,11 +68,19 @@
   var messagesLoaded = false; // сообщения грузятся лениво — при первом открытии вкладки
   var filter = 'all';
   var tab = 'posts';
+  // v12: вид вкладки Посты — 'list' | 'calendar'; режим календаря —
+  // 'plan' (недели плана 1–4) | 'dates' (текущая календарная неделя).
+  var viewMode = 'list';
+  var calMode = 'plan';
+  var calWeek = 1; // выбранная неделя плана (1–4)
+  var WEEK_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
   var current = null;
   var currentConv = null;
   var busy = false; // идёт отправка решения/ответа — повторные нажатия блокируются
 
   var listView = document.getElementById('listView');
+  var calendarView = document.getElementById('calendarView');
+  var viewSwitchEl = document.getElementById('viewSwitch');
   var detailView = document.getElementById('detailView');
   var detailCard = document.getElementById('detailCard');
   var appHeader = document.getElementById('appHeader');
@@ -300,7 +319,7 @@
         // Перерисовываем только когда что-то реально изменилось, чтобы
         // тихий опрос не дёргал список каждые 15 сек.
         if (changed && tab === 'posts') {
-          if (current) openPost(current.no); else renderList();
+          if (current) openPost(current.no); else renderPostsView();
         }
       })
       .catch(function () { /* тихий опрос: ошибка одного тика — просто ждём следующий */ });
@@ -438,12 +457,197 @@
     });
   }
 
+  // --- v12: Календарь публикаций (п.1 плана max-bot-features-7).
+  // Чистая клиентская логика, без новых эндпоинтов и ключей KV.
+  // Слот плана без файла и без текста (file == null && text == null) —
+  // это слот без текста, а не реально запланированная публикация:
+  // серверный статус у таких слотов — «ЗАПЛАНИРОВАН» (коллизия,
+  // build-tg-posts-json.py не меняем), поэтому помечаем их в клиенте.
+
+  function hasNoText(p) { return p.file == null && p.text == null; }
+
+  // Группировка по неделям плана: { weeks: {1..4: {Пн: post|null, ...}},
+  // unassigned: [посты вне плана — конструктор (week 0) и прочие] }.
+  // При дубле на один день недели выигрывает последний пост.
+  function groupPostsByWeek(posts) {
+    var weeks = {};
+    for (var w = 1; w <= 4; w++) {
+      weeks[w] = {};
+      WEEK_DAYS.forEach(function (d) { weeks[w][d] = null; });
+    }
+    var unassigned = [];
+    posts.forEach(function (p) {
+      if (p.week >= 1 && p.week <= 4 && WEEK_DAYS.indexOf(p.day) !== -1) {
+        weeks[p.week][p.day] = p;
+      } else {
+        unassigned.push(p);
+      }
+    });
+    return { weeks: weeks, unassigned: unassigned };
+  }
+
+  // Дата «ГГГГ-ММ-ДД» в Asia/Irkutsk из Date (en-CA даёт YYYY-MM-DD).
+  function irkutskDateKey(d) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Irkutsk', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(d);
+  }
+
+  // День недели в Asia/Irkutsk: 0 = Пн … 6 = Вс.
+  function irkutskWeekday(d) {
+    var wd = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Irkutsk', weekday: 'short'
+    }).format(d);
+    return { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 }[wd];
+  }
+
+  // Понедельник недели даты d (Asia/Irkutsk), как Date на UTC-полночь.
+  function mondayOfWeek(d) {
+    var parts = irkutskDateKey(d).split('-');
+    var utc = Date.UTC(+parts[0], +parts[1] - 1, +parts[2]);
+    return new Date(utc - irkutskWeekday(d) * 86400000);
+  }
+
+  function addDays(date, n) { return new Date(date.getTime() + n * 86400000); }
+
+  // Группировка по датам текущей календарной недели (Asia/Irkutsk):
+  // { days: [{key, date, posts[]} x7], undated: [без publish_at],
+  //   otherWeek: [publish_at вне текущей недели], weekStart }.
+  function groupPostsByDate(posts, weekStart) {
+    var start = weekStart || mondayOfWeek(new Date());
+    var days = [];
+    for (var i = 0; i < 7; i++) {
+      var d = addDays(start, i);
+      days.push({ key: irkutskDateKey(d), date: d, posts: [] });
+    }
+    var undated = [];
+    var otherWeek = [];
+    posts.forEach(function (p) {
+      var dt = p.publish_at ? new Date(p.publish_at) : null;
+      if (!dt || isNaN(dt.getTime())) { undated.push(p); return; }
+      var key = irkutskDateKey(dt);
+      var found = null;
+      days.forEach(function (day) { if (day.key === key) found = day; });
+      if (found) found.posts.push(p); else otherWeek.push(p);
+    });
+    return { days: days, undated: undated, otherWeek: otherWeek, weekStart: start };
+  }
+
+  // «Неделя 8–14 декабря» (месяц — словами, по-русски).
+  function fmtWeekRange(start) {
+    var fmt = new Intl.DateTimeFormat('ru-RU', {
+      day: 'numeric', month: 'long', timeZone: 'UTC'
+    });
+    return 'Неделя ' + fmt.format(start) + ' — ' + fmt.format(addDays(start, 6));
+  }
+
+  // «Пн, 8 дек» для ячейки дня в режиме «По датам».
+  function fmtDayLabel(date) {
+    return new Intl.DateTimeFormat('ru-RU', {
+      weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'
+    }).format(date);
+  }
+
+  // Компактная строка поста в календаре: №, тема, бейдж статуса,
+  // пометка «нет текста» у слота без файла и текста.
+  function calPostHtml(p) {
+    return '<div class="cal-post" data-no="' + esc(p.no) + '">' +
+      '<div class="cal-post-no">№ ' + esc(p.no) + '</div>' +
+      '<div class="cal-post-topic">' + esc(p.title || p.topic || '') + '</div>' +
+      (hasNoText(p) ? '<span class="cal-no-text">нет текста</span>' : '') +
+      badge(p.status) + extraBadges(p) +
+      '</div>';
+  }
+
+  // Строка «вне сетки» (разделы «Без дня» / «Без даты» / «Вне этой недели»).
+  function calRowHtml(p) {
+    return '<div class="cal-row" data-no="' + esc(p.no) + '">' +
+      '<span class="cal-row-no">№ ' + esc(p.no) + '</span> ' +
+      '<span class="cal-row-topic">' + esc(p.title || p.topic || '') + '</span> ' +
+      (hasNoText(p) ? '<span class="cal-no-text">нет текста</span>' : '') +
+      badge(p.status) + extraBadges(p) +
+      '</div>';
+  }
+
+  function calModeChips() {
+    return '<div class="cal-mode">' +
+      '<button data-cal-mode="plan" class="chip' + (calMode === 'plan' ? ' active' : '') + '">Недели плана</button>' +
+      '<button data-cal-mode="dates" class="chip' + (calMode === 'dates' ? ' active' : '') + '">По датам</button>' +
+      '</div>';
+  }
+
+  function renderPlanCalendar() {
+    var grouped = groupPostsByWeek(posts);
+    var week = grouped.weeks[calWeek] || grouped.weeks[1];
+    var weekChips = '<div class="cal-weeks">';
+    for (var w = 1; w <= 4; w++) {
+      weekChips += '<button data-cal-week="' + w + '" class="chip' +
+        (calWeek === w ? ' active' : '') + '">Неделя ' + w + '</button>';
+    }
+    weekChips += '</div>';
+    var cells = WEEK_DAYS.map(function (day) {
+      var p = week[day];
+      return '<div class="cal-day"><div class="cal-day-name">' + day + '</div>' +
+        (p ? calPostHtml(p) : '<div class="cal-empty">Дыра — нет поста</div>') +
+        '</div>';
+    }).join('');
+    var unassigned = '';
+    if (grouped.unassigned.length) {
+      unassigned = '<div class="cal-section-title">Без дня</div>' +
+        grouped.unassigned.map(calRowHtml).join('');
+    }
+    calendarView.innerHTML = calModeChips() + weekChips +
+      '<div class="cal-title">Неделя ' + calWeek + ' плана</div>' +
+      '<div class="cal-grid">' + cells + '</div>' + unassigned;
+  }
+
+  function renderDateCalendar() {
+    var grouped = groupPostsByDate(posts);
+    var cells = grouped.days.map(function (day) {
+      var inner = day.posts.length
+        ? day.posts.map(calPostHtml).join('')
+        : '<div class="cal-empty">Нет публикаций</div>';
+      return '<div class="cal-day"><div class="cal-day-name">' +
+        esc(fmtDayLabel(day.date)) + '</div>' + inner + '</div>';
+    }).join('');
+    var undated = '';
+    if (grouped.undated.length) {
+      undated = '<div class="cal-section-title">Без даты</div>' +
+        grouped.undated.map(calRowHtml).join('');
+    }
+    var other = '';
+    if (grouped.otherWeek.length) {
+      other = '<div class="cal-section-title">Вне этой недели</div>' +
+        grouped.otherWeek.map(calRowHtml).join('');
+    }
+    calendarView.innerHTML = calModeChips() +
+      '<div class="cal-title">' + esc(fmtWeekRange(grouped.weekStart)) + '</div>' +
+      '<div class="cal-grid">' + cells + '</div>' + undated + other;
+  }
+
+  function renderCalendar() {
+    listView.hidden = true;
+    filtersEl.hidden = true;
+    calendarView.hidden = false;
+    if (calMode === 'plan') renderPlanCalendar(); else renderDateCalendar();
+  }
+
+  // Диспетчер вида вкладки Посты: список (с фильтрами по статусам)
+  // или календарь (фильтры не применяются — в календаре видны все посты).
+  function renderPostsView() {
+    if (viewMode === 'calendar') { renderCalendar(); return; }
+    calendarView.hidden = true;
+    listView.hidden = false;
+    filtersEl.hidden = false;
+    renderList();
+  }
+
   function showList() {
     current = null;
     detailView.hidden = true;
     createView.hidden = true;
-    listView.hidden = false;
-    filtersEl.hidden = false;
+    calendarView.hidden = true;
+    if (viewSwitchEl) viewSwitchEl.hidden = false;
     // v9: возврат из детального вида — шапка списка снова видна.
     if (appHeader) appHeader.hidden = false;
     tabsEl.hidden = false;
@@ -456,7 +660,7 @@
     regenTextCommentInput.value = '';
     scheduleBox.hidden = true;
     if (mx && mx.BackButton) mx.BackButton.hide();
-    renderList();
+    renderPostsView();
   }
 
   function openPost(no) {
@@ -467,6 +671,8 @@
     if (!p) return;
     current = p;
     listView.hidden = true;
+    calendarView.hidden = true;
+    if (viewSwitchEl) viewSwitchEl.hidden = true;
     detailView.hidden = false;
     // v9: в детальном виде — только пост и кнопка «Назад»: шапка списка
     // (заголовок со счётчиком, вкладки, «＋ Создать пост», фильтры) скрывается.
@@ -2172,8 +2378,10 @@
     });
     if (name === 'messages') {
       filtersEl.hidden = true;
+      if (viewSwitchEl) viewSwitchEl.hidden = true;
       if (createBar) createBar.hidden = true;
       listView.hidden = true;
+      calendarView.hidden = true;
       detailView.hidden = true;
       createView.hidden = true;
       radarView.hidden = true;
@@ -2186,8 +2394,10 @@
       // v10: Радар рынка — третья вкладка. Остальные виды прячутся,
       // контент рендерит showRadar (разделы + данные с Worker).
       filtersEl.hidden = true;
+      if (viewSwitchEl) viewSwitchEl.hidden = true;
       if (createBar) createBar.hidden = true;
       listView.hidden = true;
+      calendarView.hidden = true;
       detailView.hidden = true;
       createView.hidden = true;
       msgListView.hidden = true;
@@ -2198,7 +2408,7 @@
     } else {
       // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
       // вкладки Посты (openCreatePanel), showList показывает кнопку.
-      filtersEl.hidden = false;
+      // v12: видимость фильтров/календаря решает renderPostsView.
       msgListView.hidden = true;
       msgDetailView.hidden = true;
       msgHubView.hidden = true;
@@ -2212,8 +2422,10 @@
   // v7: форма конструктора — панель внутри вкладки Посты.
   function openCreatePanel() {
     listView.hidden = true;
+    calendarView.hidden = true;
     detailView.hidden = true;
     filtersEl.hidden = true;
+    if (viewSwitchEl) viewSwitchEl.hidden = true;
     if (createBar) createBar.hidden = true;
     msgListView.hidden = true;
     msgDetailView.hidden = true;
@@ -2371,6 +2583,35 @@
     renderList();
   });
 
+  // v12: переключатель «Список / Календарь» внутри вкладки Посты.
+  if (viewSwitchEl) viewSwitchEl.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-view]');
+    if (!btn) return;
+    viewMode = btn.getAttribute('data-view');
+    Array.prototype.forEach.call(viewSwitchEl.querySelectorAll('.chip'), function (c) {
+      c.classList.toggle('active', c === btn);
+    });
+    renderPostsView();
+  });
+
+  // v12: клики внутри календаря — режим/неделя или открытие поста.
+  if (calendarView) calendarView.addEventListener('click', function (e) {
+    var modeBtn = e.target.closest('[data-cal-mode]');
+    if (modeBtn) {
+      calMode = modeBtn.getAttribute('data-cal-mode');
+      renderCalendar();
+      return;
+    }
+    var weekBtn = e.target.closest('[data-cal-week]');
+    if (weekBtn) {
+      calWeek = parseInt(weekBtn.getAttribute('data-cal-week'), 10) || 1;
+      renderCalendar();
+      return;
+    }
+    var card = e.target.closest('[data-no]');
+    if (card) openPost(card.getAttribute('data-no'));
+  });
+
   tabsEl.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-tab]');
     if (!btn) return;
@@ -2441,7 +2682,7 @@
         posts = data.posts || [];
         postsGeneratedAt = data.generated_at || '';
         renderCounter();
-        if (tab === 'posts') renderList();
+        if (tab === 'posts') renderPostsView();
       })
       .catch(function () {
         listView.innerHTML = '<p class="empty">Не удалось загрузить посты. Проверьте бэкенд и откройте приложение ещё раз.</p>';

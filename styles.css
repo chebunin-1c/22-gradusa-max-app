@@ -209,6 +209,57 @@ body {
 .create-bar { margin: 12px 0 0; }
 .create-open-btn { width: 100%; }
 
+/* v12 (2026-12-05): Календарь публикаций (п.1 плана max-bot-features-7).
+   Сетка 7 колонок; на узком экране (≤560px) — вертикальный список дней
+   (образец — фикс v8: min-width: 0 + overflow-wrap, 0 overflow на 360px). */
+.view-switch { display: flex; gap: 8px; margin: 12px 0 0; }
+.view-switch .chip { flex: 1; text-align: center; }
+.cal-mode, .cal-weeks { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.cal-title { font-weight: 700; font-size: 16px; margin: 14px 0 8px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.cal-day {
+  background: var(--secondary-bg);
+  border-radius: 12px;
+  padding: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cal-day-name { font-weight: 700; font-size: 13px; color: var(--hint); }
+.cal-post { cursor: pointer; margin-top: 6px; min-width: 0; overflow-wrap: anywhere; }
+.cal-post-no { font-weight: 700; font-size: 14px; }
+.cal-post-topic { font-size: 13px; margin-top: 2px; }
+.cal-no-text {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-top: 6px;
+  background: #fef3c7;
+  color: #92400e;
+}
+.cal-empty { color: var(--hint); font-size: 13px; margin-top: 6px; }
+.cal-section-title { font-weight: 700; font-size: 16px; margin: 16px 0 8px; }
+.cal-row {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  background: var(--secondary-bg);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  cursor: pointer;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cal-row-no { font-weight: 700; font-size: 14px; }
+.cal-row-topic { font-size: 14px; flex: 1; min-width: 0; }
+@media (max-width: 560px) {
+  /* Мобильный: 7 колонок не влезают — дни вертикальным списком. */
+  .cal-grid { grid-template-columns: 1fr; }
+}
+
 /* v7: заглушка «⏳ Генерируется…» вверху списка постов. */
 .generating-stub { cursor: default; }
 .generating-stub:active { opacity: 1; }
