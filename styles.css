@@ -504,3 +504,13 @@ img { max-width: 100%; }
   color: var(--text);
 }
 .radar-search .btn { flex: 0 0 auto; }
+
+/* v15: Банк тем из вопросов клиентов (п.5 плана max-bot-features-7).
+   Карточки тем — на базе .post-card; чипы конструктора — на базе .chip. */
+.topic-card .topic-text { font-weight: 600; overflow-wrap: anywhere; }
+.topic-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.topic-actions .btn { width: auto; }
+.ctor-topic-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ctor-topic-chip { text-align: left; overflow-wrap: anywhere; }
+.ctor-topic-source { margin-top: 10px; font-size: 13px; color: var(--hint); }
+.ctor-topic-source .btn { width: auto; margin-top: 6px; }

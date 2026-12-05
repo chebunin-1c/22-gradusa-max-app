@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=14">
+<link rel="stylesheet" href="styles.css?v=15">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -24,6 +24,7 @@
     <button data-tab="posts" class="tab active">📋 Посты</button>
     <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
     <button data-tab="radar" class="tab">📡 Радар</button>
+    <button data-tab="topics" class="tab">💡 Банк тем</button>
   </nav>
 
   <!-- v7: кнопка создания поста — на странице Постов, вкладки «Создать» больше нет. -->
@@ -108,6 +109,17 @@
       <label for="ctorTopic">Тема / сценарий</label>
       <textarea id="ctorTopic" rows="5" placeholder="Например: Мирон объясняет, почему кондиционер лучше ставить весной, пока нет очередей…" maxlength="2000"></textarea>
       <div class="ctor-count"><span id="ctorTopicCount">0</span>/2000 (минимум 10 знаков)</div>
+      <div id="ctorTopicSource" class="ctor-topic-source" hidden>
+        💡 Тема из банка тем — после создания черновика она будет помечена использованной.
+        <button id="ctorTopicUnlinkBtn" class="btn btn-ghost" type="button">✕ Убрать привязку</button>
+      </div>
+    </div>
+    <!-- v15: чипы «Из вопросов клиентов» (п.5 плана max-bot-features-7):
+         GET /api/topics-bank?status=new; тап подставляет тему в поле
+         выше (черновик сам не создаётся). -->
+    <div class="revise-box" id="ctorTopicsBox">
+      <label>💡 Из вопросов клиентов (<span id="ctorTopicsNewCount">…</span> новых)</label>
+      <div id="ctorTopicChips" class="ctor-topic-chips"><p class="empty">Загрузка…</p></div>
     </div>
     <div class="schedule-nets ctor-nets">
       <label><input type="checkbox" id="ctorVk" checked> ВК</label>
@@ -146,15 +158,33 @@
       <label for="replyInput">Ответить</label>
       <textarea id="replyInput" rows="3" placeholder="Напишите ответ — уйдёт в ВК от имени группы…"></textarea>
       <button id="draftReplyBtn" class="btn btn-ghost">✨ Сгенерировать ответ</button>
+      <button id="addTopicBtn" class="btn btn-ghost">＋ В банк тем</button>
       <div id="draftBox" class="revise-box" hidden>
         <label for="draftCommentInput">Что исправить в ответе?</label>
         <textarea id="draftCommentInput" rows="3" placeholder="Например: короче, пригласи на замер, извинись за задержку…"></textarea>
         <button id="sendDraftBtn" class="btn btn-revise">↻ Перегенерировать</button>
         <button id="cancelDraftBtn" class="btn btn-ghost">Отмена</button>
       </div>
+      <!-- v15: добавление вопроса в банк тем (п.5 плана max-bot-features-7):
+           текст последнего входящего сообщения, менеджер правит перед
+           добавлением. В банк идёт только текст вопроса — без имени,
+           адреса, телефона и других личных данных клиента. -->
+      <div id="addTopicBox" class="revise-box" hidden>
+        <label for="addTopicText">Вопрос в банк тем</label>
+        <textarea id="addTopicText" rows="4" placeholder="Текст вопроса клиента…"></textarea>
+        <p class="create-hint">В банк идёт только текст вопроса. Уберите имя, адрес, телефон и другие личные данные. На сам вопрос всё равно нужно ответить в диалоге.</p>
+        <button id="sendTopicBtn" class="btn btn-approve">Добавить в банк тем</button>
+        <button id="cancelTopicBtn" class="btn btn-ghost">Отмена</button>
+      </div>
       <button id="sendReplyBtn" class="btn btn-approve">Отправить</button>
     </div>
   </main>
+
+  <!-- v15: Банк тем из вопросов клиентов (п.5 плана max-bot-features-7).
+       Четвёртая вкладка: список тем с фильтром (Новые / Использованные /
+       Отклонённые), кнопка «Создать пост» — переход в конструктор
+       с подставленной темой. Содержимое полностью рендерит app.js. -->
+  <main id="topicsView" class="list-view" hidden></main>
 
   <!-- v10: Радар рынка (P3) — третья вкладка. Содержимое полностью
        рендерит app.js (разделы «За сегодня» / Товары / Сигналы / Акции /
@@ -164,6 +194,6 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

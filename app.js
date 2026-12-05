@@ -44,6 +44,30 @@
    только подпись). Битая картинка диалог не роняет: onerror меняет её
    на подпись + ссылку текстом (bindBrokenPhotos). В списке диалогов —
    без изменений: только подпись «📷 Фото», без миниатюр.
+   v15 (2026-12-05, Банк тем из вопросов клиентов, п.5 плана
+   max-bot-features-7): четвёртая вкладка «💡 Банк тем» (список тем
+   с фильтром Новые / Использованные / Отклонённые; «Создать пост» —
+   переход в конструктор с подставленной темой; отклонение — только
+   Юрий, сервер проверяет); в конструкторе — чипы «Из вопросов
+   клиентов» (GET /api/topics-bank?status=new) + счётчик новых тем,
+   тап подставляет текст в поле topic (черновик сам не создаётся);
+   при создании черновика из темы — source_topic_id в
+   /api/constructor-create; в диалоге — кнопка «＋ В банк тем» рядом
+   с полем ответа: текст последнего входящего сообщения, менеджер
+   правит перед добавлением. В банке нет имени клиента (только текст
+   вопроса). Фаза 2 (авто-добавление) — НЕ делается.
+   v16 (2026-12-06, Сезонный календарь контента, п.4 плана
+   max-bot-features-7): в конструкторе — блок «Темы сезона»: чипы с
+   темами текущего месяца (Asia/Irkutsk) из статичного season.json
+   (собран из copywriter/season-map.md; данные не чувствительны,
+   публичность допустима) + погодная подсказка из Open-Meteo
+   (client-side fetch, без ключа; жара ≥ +28 °C на 3 дня, морозы
+   ≤ −25 °C, переход через 0 °C — межсезонье). Тап подставляет тему
+   в поле topic (черновик сам не создаётся); не больше 4 чипов.
+   Без интернета/при ошибке погоды — только месячные чипы.
+   Температура в текст поста НЕ пишется. Чистая логика — в season.js
+   (window.Season, без DOM). CONTENT-PLAN-VK.md не переписывается:
+   карта питает незаполненные слоты 17–28 и черновики 29+.
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -134,6 +158,12 @@
   var draftCommentInput = document.getElementById('draftCommentInput');
   var sendDraftBtn = document.getElementById('sendDraftBtn');
   var cancelDraftBtn = document.getElementById('cancelDraftBtn');
+  // v15: кнопка «＋ В банк тем» в диалоге (п.5).
+  var addTopicBtn = document.getElementById('addTopicBtn');
+  var addTopicBox = document.getElementById('addTopicBox');
+  var addTopicText = document.getElementById('addTopicText');
+  var sendTopicBtn = document.getElementById('sendTopicBtn');
+  var cancelTopicBtn = document.getElementById('cancelTopicBtn');
   var draftBusy = false; // идёт генерация черновика — повторные нажатия блокируются
   var toastEl = document.getElementById('toast');
   var toastTimer = null;
@@ -160,6 +190,25 @@
   var ctorCreateBtn = document.getElementById('ctorCreateBtn');
   var ctorRefs = []; // data URL (JPEG ≤1024 px, q0.8) референсов, до 10
   var ctorBusy = false;
+  // v15: Банк тем (п.5). ctorSourceTopicId — id темы банка, из которой
+  // создаётся черновик (finish-create пометит её used).
+  var ctorTopicsNewCount = document.getElementById('ctorTopicsNewCount');
+  var ctorTopicChips = document.getElementById('ctorTopicChips');
+  var ctorTopicSource = document.getElementById('ctorTopicSource');
+  var ctorTopicUnlinkBtn = document.getElementById('ctorTopicUnlinkBtn');
+  var ctorTopicsNew = []; // новые темы для чипов конструктора
+  var ctorSourceTopicId = null;
+  // v16: Сезонный календарь (п.4). seasonData — содержимое season.json;
+  // seasonChipsNow — чипы, показанные сейчас (для тапа по индексу).
+  var ctorSeasonMonth = document.getElementById('ctorSeasonMonth');
+  var ctorSeasonHint = document.getElementById('ctorSeasonHint');
+  var ctorSeasonChips = document.getElementById('ctorSeasonChips');
+  var seasonData = null;
+  var seasonChipsNow = [];
+  var topics = []; // темы банка из GET /api/topics-bank
+  var topicsLoaded = false;
+  var topicsFilter = 'new'; // 'new' | 'used' | 'rejected'
+  var topicBusy = false; // идёт добавление темы в банк — повторные нажатия блокируются
   // v7: оптимистичные лоадеры (только UI, без новых эндпоинтов).
   var createBar = document.getElementById('createBar');
   var openCreateBtn = document.getElementById('openCreateBtn');
@@ -410,6 +459,16 @@
     return { 'X-Max-Init-Data': (mx && mx.initData) || '' };
   }
 
+  // v15: Юрий — единственный, кто отклоняет темы банка (п.5).
+  // Только для показа кнопки в клиенте; сервер проверяет сам (403).
+  var YURI_ID = 368512287;
+  function isYuri() {
+    try {
+      return !!(mx && mx.initDataUnsafe && mx.initDataUnsafe.user
+        && Number(mx.initDataUnsafe.user.id) === YURI_ID);
+    } catch (e) { return false; }
+  }
+
   function initMax() {
     if (DEMO) {
       demoNote.hidden = false;
@@ -655,6 +714,7 @@
     detailView.hidden = true;
     createView.hidden = true;
     calendarView.hidden = true;
+    topicsView.hidden = true;
     if (viewSwitchEl) viewSwitchEl.hidden = false;
     // v9: возврат из детального вида — шапка списка снова видна.
     if (appHeader) appHeader.hidden = false;
@@ -1352,6 +1412,9 @@
     replyInput.value = '';
     draftBox.hidden = true;
     draftCommentInput.value = '';
+    // v15: форма «В банк тем» — закрыта при открытии диалога.
+    addTopicBox.hidden = true;
+    addTopicText.value = '';
 
     msgDetailCard.innerHTML =
       '<div class="post-meta">' + esc(fmtTime(c.last_date)) + '</div>' +
@@ -1563,6 +1626,8 @@
      никаких цен/токенов. Длинные строки (SKU, ссылки) переносятся
      через overflow-wrap (см. styles.css, наследие v8). */
   var radarView = document.getElementById('radarView');
+  // v15: Банк тем — четвёртая вкладка (п.5).
+  var topicsView = document.getElementById('topicsView');
   var RADAR_SECTIONS = [
     { id: 'today', name: 'За сегодня' },
     { id: 'items', name: 'Товары' },
@@ -2496,6 +2561,7 @@
       detailView.hidden = true;
       createView.hidden = true;
       radarView.hidden = true;
+      topicsView.hidden = true;
       // v9: сначала хаб каналов; диалоги ВК — по тапу на карточку.
       // Сообщения грузятся лениво — только когда вкладка открыта впервые,
       // чтобы старт приложения не ждал медленный VK.
@@ -2515,7 +2581,26 @@
       msgDetailView.hidden = true;
       msgHubView.hidden = true;
       msgChannelView.hidden = true;
+      topicsView.hidden = true;
       showRadar();
+    } else if (name === 'topics') {
+      // v15: Банк тем — четвёртая вкладка (п.5). Данные грузятся
+      // заново при каждом заходе: тема могла только что добавиться
+      // из диалога.
+      filtersEl.hidden = true;
+      if (viewSwitchEl) viewSwitchEl.hidden = true;
+      if (createBar) createBar.hidden = true;
+      listView.hidden = true;
+      calendarView.hidden = true;
+      detailView.hidden = true;
+      createView.hidden = true;
+      radarView.hidden = true;
+      msgListView.hidden = true;
+      msgDetailView.hidden = true;
+      msgHubView.hidden = true;
+      msgChannelView.hidden = true;
+      topicsView.hidden = false;
+      loadTopicsBank();
     } else {
       // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
       // вкладки Посты (openCreatePanel), showList показывает кнопку.
@@ -2525,6 +2610,7 @@
       msgHubView.hidden = true;
       msgChannelView.hidden = true;
       radarView.hidden = true;
+      topicsView.hidden = true;
       showList();
     }
     window.scrollTo(0, 0);
@@ -2541,7 +2627,12 @@
     msgListView.hidden = true;
     msgDetailView.hidden = true;
     radarView.hidden = true;
+    topicsView.hidden = true;
     createView.hidden = false;
+    // v15: чипы «Из вопросов клиентов» — свежие при каждом открытии.
+    loadCtorTopics();
+    // v16: чипы «Темы сезона» — свежие при каждом открытии.
+    loadSeasonChips();
     if (mx && mx.BackButton) mx.BackButton.show();
     window.scrollTo(0, 0);
   }
@@ -2635,9 +2726,10 @@
     ctorBusy = true;
     ctorCreateBtn.disabled = true;
     ctorCreateBtn.textContent = 'Отправка…';
-    postToWorker('/api/constructor-create', {
-      topic: topic, networks: networks, refs: ctorRefs
-    })
+    // v15: привязка к теме банка (п.5) — finish-create пометит её used.
+    var ctorPayload = { topic: topic, networks: networks, refs: ctorRefs };
+    if (ctorSourceTopicId) ctorPayload.source_topic_id = ctorSourceTopicId;
+    postToWorker('/api/constructor-create', ctorPayload)
       .then(function (data) {
         showToast('Принял, генерирую черновик…');
         var sentTopic = topic;
@@ -2645,6 +2737,7 @@
         ctorTopicCount.textContent = '0';
         ctorRefs = [];
         renderCtorRefs();
+        clearCtorSource();
         // v7: форма закрывается, вверху списка — заглушка «⏳ Генерируется…»;
         // опрос /api/posts (раз в 15 сек) заменит её реальным черновиком,
         // как только он появится. loadPosts() тут не зовём — он стёр бы
@@ -2668,11 +2761,311 @@
       });
   }
 
+  /* --- Банк тем из вопросов клиентов (п.5 плана max-bot-features-7, v15).
+     Раздел «Банк тем» (четвёртая вкладка): список с фильтром
+     Новые / Использованные / Отклонённые, «Создать пост» — переход
+     в конструктор с подставленной темой; «Отклонить» — только Юрий
+     (кнопка только у него, сервер проверяет сам). В конструкторе —
+     чипы «Из вопросов клиентов» + счётчик новых тем; тап подставляет
+     текст в поле topic (черновик сам не создаётся). В банке нет имени
+     клиента — только текст вопроса. */
+  function topicsGet(path) {
+    return fetch(BACKEND_URL + path, {
+      cache: 'no-store',
+      headers: initDataHeaders()
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data || !Array.isArray(res.data.topics)) {
+          throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+        }
+        return res.data;
+      });
+  }
+
+  function fmtTopicDate(t) {
+    var s = t.source_date || t.created_at || '';
+    return s ? String(s).slice(0, 10) : '';
+  }
+
+  function topicStatusBadge(t) {
+    if (t.status === 'used') {
+      return '<span class="badge st-approved">использован' +
+        (t.used_post_no ? ' в № ' + esc(t.used_post_no) : '') + '</span>';
+    }
+    if (t.status === 'rejected') return '<span class="badge st-review">отклонён</span>';
+    return '<span class="badge st-pending">новая</span>';
+  }
+
+  function loadTopicsBank() {
+    if (DEMO) {
+      topics = [];
+      topicsLoaded = true;
+      renderTopicsBank();
+      return;
+    }
+    topicsView.innerHTML = loadingHtml('Загрузка банка тем…');
+    topicsGet('/api/topics-bank')
+      .then(function (data) {
+        topics = data.topics || [];
+        topicsLoaded = true;
+        renderTopicsBank();
+      })
+      .catch(function () {
+        topicsView.innerHTML = '<p class="empty">Не удалось загрузить банк тем. Откройте вкладку ещё раз.</p>';
+      });
+  }
+
+  function renderTopicsBank() {
+    var counts = { new: 0, used: 0, rejected: 0 };
+    topics.forEach(function (t) { if (counts[t.status] !== undefined) counts[t.status]++; });
+    var chips = [['new', 'Новые'], ['used', 'Использованные'], ['rejected', 'Отклонённые']].map(function (f) {
+      return '<button data-topics-filter="' + f[0] + '" class="chip' +
+        (topicsFilter === f[0] ? ' active' : '') + '">' + f[1] + ' (' + counts[f[0]] + ')</button>';
+    }).join('');
+    var shown = topics.filter(function (t) { return t.status === topicsFilter; });
+    var list = shown.length ? shown.map(function (t) {
+      return '<article class="post-card topic-card">' +
+        '<div class="post-info">' +
+        '<div class="post-title topic-text">' + esc(t.text) + '</div>' +
+        '<div class="post-meta">' + esc(fmtTopicDate(t)) + ' • добавил: ' + esc(t.created_by || '') + '</div>' +
+        topicStatusBadge(t) +
+        '<div class="topic-actions">' +
+        (t.status === 'new'
+          ? '<button class="btn btn-approve" data-topic-create="' + esc(t.id) + '">Создать пост</button>' : '') +
+        (t.status === 'new' && isYuri()
+          ? ' <button class="btn btn-ghost" data-topic-reject="' + esc(t.id) + '">Отклонить</button>' : '') +
+        '</div>' +
+        '</div></article>';
+    }).join('') : '<p class="empty">В этой группе тем пока нет.</p>';
+    topicsView.innerHTML = '<div class="filters">' + chips + '</div>' + list;
+  }
+
+  function onTopicReject(id) {
+    if (!window.confirm('Отклонить тему? Она уйдёт из новых и не попадёт в посты.')) return;
+    postToWorker('/api/topics-bank/' + encodeURIComponent(id), { status: 'rejected' })
+      .then(function () {
+        showToast('Тема отклонена');
+        loadTopicsBank();
+      })
+      .catch(function (err) {
+        window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+      });
+  }
+
+  // Привязка конструктора к теме банка: текст — в поле topic,
+  // id — в source_topic_id при создании черновика.
+  function setCtorTopicFromBank(id, text) {
+    ctorSourceTopicId = id;
+    ctorTopic.value = text;
+    ctorTopicCount.textContent = String(text.length);
+    ctorTopicSource.hidden = false;
+  }
+
+  function clearCtorSource() {
+    ctorSourceTopicId = null;
+    if (ctorTopicSource) ctorTopicSource.hidden = true;
+  }
+
+  function onTopicCreate(id) {
+    var t = null;
+    for (var i = 0; i < topics.length; i++) {
+      if (topics[i].id === id) { t = topics[i]; break; }
+    }
+    if (!t && ctorTopicsNew.length) {
+      for (var j = 0; j < ctorTopicsNew.length; j++) {
+        if (ctorTopicsNew[j].id === id) { t = ctorTopicsNew[j]; break; }
+      }
+    }
+    if (!t) return;
+    setCtorTopicFromBank(t.id, t.text);
+    showTab('posts');
+    openCreatePanel();
+  }
+
+  // Чипы «Из вопросов клиентов» в конструкторе: новые темы банка.
+  // Тап подставляет текст в поле topic (черновик сам не создаётся).
+  function loadCtorTopics() {
+    if (DEMO) {
+      ctorTopicsNewCount.textContent = '0';
+      ctorTopicChips.innerHTML = '<p class="empty">В демо-режиме банк тем недоступен.</p>';
+      return;
+    }
+    topicsGet('/api/topics-bank?status=new')
+      .then(function (data) {
+        ctorTopicsNew = data.topics || [];
+        ctorTopicsNewCount.textContent = String(ctorTopicsNew.length);
+        if (!ctorTopicsNew.length) {
+          ctorTopicChips.innerHTML = '<p class="empty">Новых тем пока нет — добавьте вопрос из диалога кнопкой «＋ В банк тем».</p>';
+          return;
+        }
+        ctorTopicChips.innerHTML = ctorTopicsNew.slice(0, 8).map(function (t) {
+          var short = t.text.length > 80 ? t.text.slice(0, 80) + '…' : t.text;
+          return '<button class="chip ctor-topic-chip" data-ctor-topic="' + esc(t.id) + '">' + esc(short) + '</button>';
+        }).join('');
+      })
+      .catch(function () {
+        ctorTopicsNewCount.textContent = '…';
+        ctorTopicChips.innerHTML = '<p class="empty">Не удалось загрузить темы.</p>';
+      });
+  }
+
+  function onCtorTopicChip(id) {
+    var t = null;
+    for (var i = 0; i < ctorTopicsNew.length; i++) {
+      if (ctorTopicsNew[i].id === id) { t = ctorTopicsNew[i]; break; }
+    }
+    if (!t) return;
+    setCtorTopicFromBank(t.id, t.text);
+    ctorTopic.focus();
+  }
+
+  /* --- Темы сезона в конструкторе (п.4 плана max-bot-features-7, v16).
+     Чипы — из статичного season.json (без Worker/KV); погода — напрямую
+     из Open-Meteo (client-side fetch, без ключа). Тап подставляет тему
+     в поле topic (черновик сам не создаётся); привязка к банку тем
+     снимается. Погода — только подсказка для темы: температуру в текст
+     поста не пишем. Без интернета/при ошибке погоды — только месячные
+     чипы; при ошибке season.json — пустое состояние, конструктор жив. */
+  function loadSeasonChips() {
+    if (typeof Season === 'undefined') {
+      ctorSeasonMonth.textContent = '…';
+      ctorSeasonChips.innerHTML = '<p class="empty">Темы сезона недоступны.</p>';
+      return;
+    }
+    ctorSeasonMonth.textContent = '…';
+    ctorSeasonHint.hidden = true;
+    fetch('season.json', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        seasonData = data;
+        renderSeasonChips('none');
+        // Погода — best-effort: ошибка не трогает месячные чипы.
+        return fetch(Season.openMeteoUrl(), { cache: 'no-store' })
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+          .then(function (wx) {
+            var kind = Season.weatherKind(Season.parseOpenMeteo(wx));
+            if (kind !== 'none') renderSeasonChips(kind);
+          })
+          .catch(function () { /* без погоды — только месячные чипы */ });
+      })
+      .catch(function () {
+        ctorSeasonMonth.textContent = '…';
+        ctorSeasonChips.innerHTML = '<p class="empty">Не удалось загрузить темы сезона.</p>';
+      });
+  }
+
+  function renderSeasonChips(kind) {
+    var month = Season.monthNumber(new Date());
+    var entry = Season.entryForMonth(seasonData, month);
+    ctorSeasonMonth.textContent = entry ? entry.name : '…';
+    var chips = Season.chipsFor(seasonData, month, kind);
+    seasonChipsNow = chips;
+    var hint = kind !== 'none' && seasonData.weather && seasonData.weather[kind];
+    if (hint) {
+      ctorSeasonHint.textContent = Season.weatherEmoji(kind) + ' ' + hint.label;
+      ctorSeasonHint.hidden = false;
+    } else {
+      ctorSeasonHint.hidden = true;
+    }
+    if (!chips.length) {
+      ctorSeasonChips.innerHTML = '<p class="empty">Тем сезона на этот месяц пока нет.</p>';
+      return;
+    }
+    ctorSeasonChips.innerHTML = chips.map(function (c, i) {
+      return '<button class="chip ctor-topic-chip" data-season-topic="' + i + '">' + esc(c.text) + '</button>';
+    }).join('');
+  }
+
+  function onSeasonChip(i) {
+    var c = seasonChipsNow[i];
+    if (!c) return;
+    clearCtorSource(); // снять привязку к банку тем, если была
+    ctorTopic.value = c.text;
+    ctorTopicCount.textContent = String(c.text.length);
+    ctorTopic.focus();
+  }
+
+  /* --- Добавление вопроса в банк тем из диалога (п.5, v15).
+     Берёт текст последнего входящего сообщения; менеджер правит
+     текст перед добавлением (поле редактирования). В банк идёт
+     только текст вопроса — без имени, адреса, телефона. Банк не
+     заменяет ответ клиенту: на вопрос отвечают в диалоге как обычно. */
+  function lastIncomingMessage() {
+    var msgs = (currentConv && currentConv.messages) || [];
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if (!msgs[i].out && (msgs[i].text || '').trim()) return msgs[i];
+    }
+    return null;
+  }
+
+  function onAddTopicOpen() {
+    if (!currentConv) return;
+    var m = lastIncomingMessage();
+    if (!m) {
+      window.alert('В диалоге нет входящего сообщения с текстом — добавить нечего.');
+      return;
+    }
+    addTopicText.value = (m.text || '').trim();
+    addTopicBox.hidden = false;
+    addTopicText.focus();
+  }
+
+  function onAddTopicSend() {
+    if (!currentConv || topicBusy) return;
+    var m = lastIncomingMessage();
+    if (!m) {
+      window.alert('Сообщение для привязки не найдено — откройте диалог ещё раз.');
+      return;
+    }
+    var text = addTopicText.value.trim();
+    if (text.length < 10) {
+      window.alert('Текст вопроса — минимум 10 знаков.');
+      addTopicText.focus();
+      return;
+    }
+    if (text.length > 2000) {
+      window.alert('Текст слишком длинный — до 2000 знаков.');
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ peer_id: currentConv.peer_id, message_id: m.id, text: text.slice(0, 120) }, null, 2));
+      return;
+    }
+    topicBusy = true;
+    sendTopicBtn.disabled = true;
+    postToWorker('/api/topics-bank', {
+      peer_id: currentConv.peer_id,
+      message_id: m.id,
+      text: text,
+      source_date: m.date ? new Date(m.date * 1000).toISOString() : ''
+    })
+      .then(function (data) {
+        addTopicBox.hidden = true;
+        addTopicText.value = '';
+        topicsLoaded = false; // банк перечитается при следующем заходе
+        showToast(data.duplicate ? 'Этот вопрос уже в банке тем' : 'Добавлено в банк тем');
+      })
+      .catch(function (err) {
+        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () {
+        topicBusy = false;
+        sendTopicBtn.disabled = false;
+      });
+  }
+
   function goBack() {
     if (tab === 'radar') {
       // v10: из детали сигнала — в раздел Радара, из раздела — на Посты.
       if (radarDetail) closeRadarDetail();
       else showTab('posts');
+      return;
+    }
+    if (tab === 'topics') {
+      // v15: из Банка тем — на Посты.
+      showTab('posts');
       return;
     }
     if (tab === 'messages') {
@@ -2758,8 +3151,43 @@
   });
   ctorCreateBtn.addEventListener('click', onCtorCreate);
   // v7: панель создания — внутри вкладки Посты.
-  openCreateBtn.addEventListener('click', openCreatePanel);
+  // v15: свежий вход в конструктор — без привязки к теме банка.
+  openCreateBtn.addEventListener('click', function () { clearCtorSource(); openCreatePanel(); });
   createBackBtn.addEventListener('click', showList);
+  // v15: Банк тем — клики по фильтрам, «Создать пост», «Отклонить».
+  topicsView.addEventListener('click', function (e) {
+    var filterBtn = e.target.closest('[data-topics-filter]');
+    if (filterBtn) {
+      topicsFilter = filterBtn.getAttribute('data-topics-filter');
+      renderTopicsBank();
+      return;
+    }
+    var createBtn = e.target.closest('[data-topic-create]');
+    if (createBtn) {
+      onTopicCreate(createBtn.getAttribute('data-topic-create'));
+      return;
+    }
+    var rejectBtn = e.target.closest('[data-topic-reject]');
+    if (rejectBtn) onTopicReject(rejectBtn.getAttribute('data-topic-reject'));
+  });
+  // v15: чипы «Из вопросов клиентов» в конструкторе + снять привязку.
+  ctorTopicChips.addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-ctor-topic]');
+    if (chip) onCtorTopicChip(chip.getAttribute('data-ctor-topic'));
+  });
+  // v16: чипы «Темы сезона» в конструкторе.
+  ctorSeasonChips.addEventListener('click', function (e) {
+    var chip = e.target.closest('[data-season-topic]');
+    if (chip) onSeasonChip(Number(chip.getAttribute('data-season-topic')));
+  });
+  ctorTopicUnlinkBtn.addEventListener('click', clearCtorSource);
+  // v15: добавление вопроса в банк тем из диалога.
+  addTopicBtn.addEventListener('click', onAddTopicOpen);
+  sendTopicBtn.addEventListener('click', onAddTopicSend);
+  cancelTopicBtn.addEventListener('click', function () {
+    addTopicBox.hidden = true;
+    addTopicText.value = '';
+  });
   cancelImageBtn.addEventListener('click', function () {
     imageBox.hidden = true;
     imageCommentInput.value = '';
@@ -2856,6 +3284,7 @@
     var q = new URLSearchParams(window.location.search);
     if (startParam === 'messages' || q.get('tab') === 'messages') showTab('messages');
     else if (startParam === 'radar' || q.get('tab') === 'radar') showTab('radar');
+    else if (startParam === 'topics' || q.get('tab') === 'topics') showTab('topics');
   } catch (e) {}
   loadPosts();
   // Сообщения грузятся лениво из showTab('messages'), а не на старте:
