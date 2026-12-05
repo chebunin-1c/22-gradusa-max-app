@@ -345,6 +345,24 @@ body {
 .msg-text { white-space: pre-wrap; font-size: 15px; }
 .msg-time { font-size: 12px; opacity: 0.65; margin-top: 4px; }
 
+/* Вложения в пузырях истории (п.2 плана max-bot-features-7):
+   картинка не шире пузыря, ограничена по высоте; ссылки с длинными
+   URL переносятся; битая картинка заменяется подписью + ссылкой (JS). */
+.msg-attachments { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.msg-attachments a { max-width: 100%; }
+.msg-photo {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  object-fit: contain;
+}
+.msg-att-link { font-size: 14px; word-break: break-all; }
+.msg-att-fallback { font-size: 13px; opacity: 0.8; word-break: break-word; }
+.msg-bubble.out a { color: inherit; }
+
 .reply-box { margin-top: 14px; }
 .reply-box label { display: block; font-weight: 600; margin-bottom: 6px; }
 .reply-box textarea {

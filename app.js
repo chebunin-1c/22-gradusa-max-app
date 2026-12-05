@@ -37,6 +37,13 @@
    ЗАПЛАНИРОВАН у слотов без текста обходится только клиентской
    проверкой (file == null && text == null → пометка «нет текста»);
    статусы на сервере не меняются.
+   v13 (2026-12-05, Фото из сообщений клиентов, п.2 плана
+   max-bot-features-7): в пузырях истории — вложения из Worker
+   (msgAttachmentsHtml: photo — картинка, тап = полный размер в новой
+   вкладке; doc/link — ссылка с названием; video и остальные типы —
+   только подпись). Битая картинка диалог не роняет: onerror меняет её
+   на подпись + ссылку текстом (bindBrokenPhotos). В списке диалогов —
+   без изменений: только подпись «📷 Фото», без миниатюр.
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -1230,6 +1237,66 @@
     renderMsgList();
   }
 
+  // Вложения сообщений ВК (п.2 плана max-bot-features-7, 2026-12-05).
+  // Формат с Worker: attachments: [{type, url, width, height, title}].
+  // photo — картинка в пузыре (тап = полный размер в новой вкладке),
+  // doc/link — ссылка с названием, video и остальные типы — только подпись.
+  var ATT_LABELS = { photo: '📷 Фото', doc: '📄 Файл', video: '🎬 Видео',
+    audio: '🎵 Аудио', link: '🔗 Ссылка', sticker: '😀 Стикер' };
+
+  function msgAttachmentsHtml(m) {
+    var atts = (m && Array.isArray(m.attachments)) ? m.attachments : [];
+    if (!atts.length) return '';
+    var html = atts.map(function (a) {
+      if (!a || typeof a.type !== 'string') return '';
+      if (a.type === 'photo' && a.url) {
+        return '<a href="' + esc(a.url) + '" target="_blank" rel="noopener">' +
+          '<img class="msg-photo" loading="lazy" src="' + esc(a.url) + '" alt="Фото"></a>';
+      }
+      if (a.type === 'doc' || a.type === 'link') {
+        var title = a.title || a.url || ATT_LABELS[a.type] || '[вложение]';
+        if (a.url) {
+          return '<a class="msg-att-link" href="' + esc(a.url) + '" target="_blank" rel="noopener">' + esc(title) + '</a>';
+        }
+        return '<div class="msg-att-fallback">' + esc(title) + '</div>';
+      }
+      var label = ATT_LABELS[a.type] || '[вложение]';
+      return '<div class="msg-att-fallback">' + esc(a.title ? label + ': ' + a.title : label) + '</div>';
+    }).join('');
+    return html ? '<div class="msg-attachments">' + html + '</div>' : '';
+  }
+
+  // Битая картинка диалог не роняет: при ошибке загрузки img меняется
+  // на подпись + ссылку текстом. Слушатель вешается на каждый img
+  // (флаг dataset.errBound — чтобы повторный рендер не дублировал).
+  function bindBrokenPhotos(container) {
+    if (!container || !container.querySelectorAll) return;
+    var imgs = container.querySelectorAll('img.msg-photo');
+    for (var i = 0; i < imgs.length; i++) {
+      (function (img) {
+        if (img.dataset.errBound) return;
+        img.dataset.errBound = '1';
+        img.addEventListener('error', function () {
+          var link = img.closest ? img.closest('a') : null;
+          var url = (link && link.getAttribute('href')) || img.getAttribute('src') || '';
+          var fb = document.createElement('div');
+          fb.className = 'msg-att-fallback';
+          if (url) {
+            fb.textContent = '📷 Фото не загрузилось — ';
+            var a = document.createElement('a');
+            a.href = url; a.target = '_blank'; a.rel = 'noopener';
+            a.textContent = 'открыть ссылку';
+            fb.appendChild(a);
+          } else {
+            fb.textContent = '📷 Фото не загрузилось';
+          }
+          if (link && link.parentNode) link.parentNode.replaceChild(fb, link);
+          else if (img.parentNode) img.parentNode.replaceChild(fb, img);
+        });
+      })(imgs[i]);
+    }
+  }
+
   function openConversation(peerId) {
     var c = null;
     for (var i = 0; i < conversations.length; i++) {
@@ -1262,9 +1329,11 @@
         msgHistory.innerHTML = msgs.map(function (m) {
           return '<div class="msg-bubble ' + (m.out ? 'out' : 'in') + '">' +
             '<div class="msg-text">' + esc(m.text || '') + '</div>' +
+            msgAttachmentsHtml(m) +
             '<div class="msg-time">' + esc(m.from_name || '') + ' • ' + esc(fmtTime(m.date)) + '</div>' +
             '</div>';
         }).join('');
+        bindBrokenPhotos(msgHistory);
       }
     };
     if (c.historyLoaded) {
@@ -1341,9 +1410,11 @@
           msgHistory.innerHTML = c.messages.map(function (m) {
             return '<div class="msg-bubble ' + (m.out ? 'out' : 'in') + '">' +
               '<div class="msg-text">' + esc(m.text || '') + '</div>' +
+              msgAttachmentsHtml(m) +
               '<div class="msg-time">' + esc(m.from_name || '') + ' • ' + esc(fmtTime(m.date)) + '</div>' +
               '</div>';
           }).join('');
+          bindBrokenPhotos(msgHistory);
         }
         showToast('Отправлено');
       })
