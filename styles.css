@@ -297,7 +297,15 @@ body {
 }
 .msg-badge[hidden] { display: none; }
 
-/* Сообщения группы ВК */
+/* Триаж входящих (п.3 плана max-bot-features-7, 2026-12-05).
+   Бейджи категорий в списке диалогов и в шапке диалога. */
+.triage-complaint { background: #fee2e2; color: #991b1b; }
+.triage-question { background: #dbeafe; color: #1d4ed8; }
+.triage-order { background: #dcfce7; color: #166534; }
+.triage-other { background: #e5e5ea; color: #3a3a3c; }
+/* confidence < 0.6 — категория приглушённо («возможно, жалоба»). */
+.triage-low { opacity: 0.55; }
+.msg-filters { margin: 2px 0 8px; }
 .msg-counter { color: var(--hint); font-size: 13px; margin: 2px 0 4px; }
 .msg-card { align-items: center; }
 .msg-avatar {

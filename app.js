@@ -73,6 +73,7 @@
   var conversations = [];
   var unreadTotal = 0;
   var messagesLoaded = false; // сообщения грузятся лениво — при первом открытии вкладки
+  var triageFilter = 'all'; // п.3: фильтр списка диалогов по категории триажа
   var filter = 'all';
   var tab = 'posts';
   // v12: вид вкладки Посты — 'list' | 'calendar'; режим календаря —
@@ -1190,6 +1191,23 @@
     msgBadge.textContent = unreadTotal > 99 ? '99+' : String(unreadTotal);
   }
 
+  // Триаж входящих (п.3 плана max-bot-features-7, 2026-12-05).
+  // Категория — с Worker (поле category диалога); confidence < 0.6 —
+  // бейдж приглушённо («возможно, жалоба»). Диалоги без категории —
+  // без бейджа.
+  var TRIAGE_LABELS = { complaint: 'Жалоба', question: 'Вопрос',
+    order: 'Заказ', other: 'Прочее' };
+
+  function triageBadge(c) {
+    if (!c || !c.category || !TRIAGE_LABELS[c.category]) return '';
+    var low = typeof c.triage_confidence === 'number' && c.triage_confidence < 0.6;
+    var label = low
+      ? 'возможно, ' + TRIAGE_LABELS[c.category].toLowerCase()
+      : TRIAGE_LABELS[c.category];
+    return '<span class="badge triage-' + c.category +
+      (low ? ' triage-low' : '') + '">' + esc(label) + '</span>';
+  }
+
   function renderMsgList() {
     if (DEMO) {
       msgListView.innerHTML = '<p class="empty">Откройте приложение в MAX — сообщения группы видны только там.</p>';
@@ -1199,22 +1217,43 @@
       msgListView.innerHTML = '<p class="empty">Сообщений в группу пока нет.</p>';
       return;
     }
+    var chips = '<nav class="filters msg-filters">' +
+      '<button data-triage-filter="all" class="chip' + (triageFilter === 'all' ? ' active' : '') + '">Все</button>' +
+      '<button data-triage-filter="complaint" class="chip' + (triageFilter === 'complaint' ? ' active' : '') + '">Жалобы</button>' +
+      '<button data-triage-filter="question" class="chip' + (triageFilter === 'question' ? ' active' : '') + '">Вопросы</button>' +
+      '<button data-triage-filter="order" class="chip' + (triageFilter === 'order' ? ' active' : '') + '">Заказы</button>' +
+      '</nav>';
+    var shown = conversations.filter(function (c) {
+      return triageFilter === 'all' || c.category === triageFilter;
+    });
     var head = '<p class="msg-counter">' +
       (unreadTotal > 0 ? 'Непрочитанных: ' + unreadTotal + ' • ' : '') +
-      'Диалогов: ' + conversations.length + '</p>';
-    msgListView.innerHTML = head + conversations.map(function (c) {
-      var unread = c.unread_count > 0
-        ? '<span class="msg-unread">' + c.unread_count + '</span>' : '';
-      var unanswered = c.unanswered
-        ? '<span class="msg-unanswered">без ответа</span>' : '';
-      return '<article class="post-card msg-card" data-peer="' + c.peer_id + '">' +
-        '<div class="msg-avatar">' + esc(initials(c.name)) + '</div>' +
-        '<div class="post-info">' +
-        '<div class="post-title">' + esc(c.name) + ' ' + unread + '</div>' +
-        '<div class="post-hook">' + esc(c.last_text || '—') + '</div>' +
-        '<div class="post-meta">' + esc(fmtTime(c.last_date)) + ' ' + unanswered + '</div>' +
-        '</div></article>';
-    }).join('');
+      'Диалогов: ' + conversations.length +
+      (shown.length !== conversations.length ? ' • показано: ' + shown.length : '') + '</p>';
+    if (!shown.length) {
+      msgListView.innerHTML = chips + head +
+        '<p class="empty">По этому фильтру диалогов нет.</p>';
+    } else {
+      msgListView.innerHTML = chips + head + shown.map(function (c) {
+        var unread = c.unread_count > 0
+          ? '<span class="msg-unread">' + c.unread_count + '</span>' : '';
+        var unanswered = c.unanswered
+          ? '<span class="msg-unanswered">без ответа</span>' : '';
+        return '<article class="post-card msg-card" data-peer="' + c.peer_id + '">' +
+          '<div class="msg-avatar">' + esc(initials(c.name)) + '</div>' +
+          '<div class="post-info">' +
+          '<div class="post-title">' + esc(c.name) + ' ' + unread + ' ' + triageBadge(c) + '</div>' +
+          '<div class="post-hook">' + esc(c.last_text || '—') + '</div>' +
+          '<div class="post-meta">' + esc(fmtTime(c.last_date)) + ' ' + unanswered + '</div>' +
+          '</div></article>';
+      }).join('');
+    }
+    Array.prototype.forEach.call(msgListView.querySelectorAll('[data-triage-filter]'), function (btn) {
+      btn.addEventListener('click', function () {
+        triageFilter = btn.getAttribute('data-triage-filter');
+        renderMsgList();
+      });
+    });
     Array.prototype.forEach.call(msgListView.querySelectorAll('.msg-card'), function (card) {
       card.addEventListener('click', function () {
         openConversation(parseInt(card.getAttribute('data-peer'), 10));
@@ -1317,6 +1356,7 @@
     msgDetailCard.innerHTML =
       '<div class="post-meta">' + esc(fmtTime(c.last_date)) + '</div>' +
       '<h2>' + esc(c.name) + '</h2>' +
+      triageBadge(c) +
       (c.unanswered ? '<span class="badge st-pending">без ответа</span>' : '') +
       (c.unread_count > 0 ? ' <span class="badge st-review">непрочитанных: ' + c.unread_count + '</span>' : '');
 
