@@ -22,6 +22,10 @@
    состояния, пока нет снимка 1С/источников. Минимумы и закупки
    показывает только сервер и только директору — приложение их не
    запрашивает отдельно и не показывает, если сервер их не вернул.
+   v11 (2026-12-05, Радар рынка): раздел «Импорт 1С» (только директор) —
+   выбор JSON-файла снапшота + POST /api/radar/import-1c; результат —
+   snapshotId, число позиций и новых сигналов; повтор — без пересчёта
+   (идемпотентность по хешу снапшота на сервере).
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -1381,6 +1385,7 @@
 
   function radarSectionsList() {
     var list = RADAR_SECTIONS.slice();
+    if (radarIsDirector) list.push({ id: 'import', name: 'Импорт 1С' });
     if (radarIsDirector) list.push({ id: 'access', name: 'Доступ' });
     return list;
   }
@@ -1427,6 +1432,7 @@
     if (id === 'work') return loadRadarWork(content);
     if (id === 'summary') return loadRadarSummary(content);
     if (id === 'access') return loadRadarAccess(content);
+    if (id === 'import') return loadRadarImport(content);
   }
 
   function radarOutcomeBadge(s) {
@@ -1855,6 +1861,130 @@
     content.innerHTML = html;
   }
 
+  // Импорт снимка 1С (v11) — только директор. Файл выбирается на
+  // телефоне (JSON снапшота по контракту §3.1), отправляется целиком
+  // POST /api/radar/import-1c. Цены компании в репозиторий не попадают:
+  // файл живёт только в браузере и уходит напрямую в Worker.
+  var radarImportSnapshot = null;
+  var radarImportFileName = '';
+
+  function loadRadarImport(content) {
+    if (!radarIsDirector) {
+      content.innerHTML = '<p class="empty">Раздел «Импорт 1С» — только для директора.</p>';
+      return;
+    }
+    radarImportSnapshot = null;
+    radarImportFileName = '';
+    renderRadarImport(content);
+  }
+
+  function renderRadarImport(content) {
+    var html = '<div class="radar-section-title">Импорт снимка 1С</div>' +
+      '<div class="radar-note">Загрузите JSON-файл снапшота выгрузки 1С (готовится из выгрузки импортером). ' +
+      'После импорта здесь появятся товары, а сигналы пересчитаются из уже загруженных данных.</div>' +
+      '<div class="radar-search"><input id="radarImportFile" type="file" accept=".json,application/json">' +
+      '<button class="btn btn-approve" data-radar-action="import-1c">Импортировать</button></div>' +
+      '<div id="radarImportInfo"></div>' +
+      '<div id="radarImportResult"></div>';
+    content.innerHTML = html;
+    var input = document.getElementById('radarImportFile');
+    if (input) input.addEventListener('change', function () { onRadarImportFile(input); });
+  }
+
+  function radarImportInfoHtml() {
+    if (!radarImportSnapshot) return '';
+    var s = radarImportSnapshot;
+    return '<div class="radar-card"><div class="radar-rows">' +
+      '<div>Файл: <b>' + esc(radarImportFileName) + '</b></div>' +
+      '<div>Снимок: <b>' + esc(s.snapshotId || 'без id — сервер присвоит свой') + '</b></div>' +
+      '<div>Позиций: <b>' + (s.ownSkus || []).length + '</b></div>' +
+      (s.observedAtMaxMs ? '<div>Замер: ' + fmtRadarTime(s.observedAtMaxMs) + '</div>' : '') +
+      '</div></div>';
+  }
+
+  function onRadarImportFile(input) {
+    var file = input && input.files && input.files[0];
+    var info = document.getElementById('radarImportInfo');
+    var result = document.getElementById('radarImportResult');
+    if (result) result.innerHTML = '';
+    if (!file) { radarImportSnapshot = null; if (info) info.innerHTML = ''; return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed = null;
+      try { parsed = JSON.parse(reader.result); } catch (e) { parsed = null; }
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.ownSkus)) {
+        radarImportSnapshot = null;
+        if (info) info.innerHTML = '<p class="empty">Это не снапшот 1С: в файле нет списка позиций (ownSkus). Выберите JSON-файл снапшота.</p>';
+        return;
+      }
+      if (!parsed.ownSkus.length) {
+        radarImportSnapshot = null;
+        if (info) info.innerHTML = '<p class="empty">В снимке нет позиций — импортировать нечего.</p>';
+        return;
+      }
+      radarImportSnapshot = parsed;
+      radarImportFileName = file.name || '';
+      if (info) info.innerHTML = radarImportInfoHtml();
+    };
+    reader.onerror = function () {
+      radarImportSnapshot = null;
+      if (info) info.innerHTML = '<p class="empty">Не читается файл: ' + esc(file.name || '') + '</p>';
+    };
+    reader.readAsText(file);
+  }
+
+  function radarImportErrorText(err) {
+    if (err && err.status === 403) return 'Импорт снимка — только для директора.';
+    if (err && err.status === 409) return 'Радар выключен — импорт недоступен.';
+    if (err && err.status === 422) {
+      var errs = err.data && err.data.errors;
+      var list = Array.isArray(errs) ? errs.map(function (e) { return (e && (e.message || e.code)) || ''; }).filter(Boolean).join('; ') : '';
+      return 'Файл не прошёл проверку: ' + (list || (err.message || 'ошибка'));
+    }
+    return 'Не удалось импортировать: ' + (err && err.message ? err.message : 'ошибка');
+  }
+
+  function onRadarImport() {
+    if (DEMO) { window.alert('Демо-режим.'); return; }
+    var result = document.getElementById('radarImportResult');
+    if (!radarImportSnapshot) {
+      if (result) result.innerHTML = '<p class="empty">Сначала выберите файл снапшота (JSON).</p>';
+      return;
+    }
+    if (radarBusy) return;
+    radarBusy = true;
+    if (result) result.innerHTML = loadingHtml('Импорт снимка…');
+    var snapshot = radarImportSnapshot;
+    radarPost('/api/radar/import-1c', { snapshot: snapshot }).then(function (res) {
+      radarBusy = false;
+      radarImportSnapshot = null;
+      radarImportFileName = '';
+      var input = document.getElementById('radarImportFile');
+      if (input) input.value = '';
+      var info = document.getElementById('radarImportInfo');
+      if (info) info.innerHTML = '';
+      // Сводка и сигналы устарели — следующий заход на разделы перезагрузит их.
+      radarSummary = null;
+      radarSignalsByScope = {};
+      var cov = res.summary && res.summary.coverage;
+      var html = '<div class="radar-card"><div class="radar-section-title">' +
+        (res.duplicate ? 'Снимок уже был импортирован' : 'Снимок импортирован') + '</div>' +
+        '<div class="radar-rows">' +
+        '<div>Снимок: <b>' + esc(res.snapshotId || '') + '</b></div>' +
+        '<div>Позиций в снимке: <b>' + (snapshot.ownSkus || []).length + '</b></div>' +
+        '<div>Новых сигналов: <b>' + (res.newSignalCount || 0) + '</b></div>' +
+        '<div>Новых акций: <b>' + (res.newPromotionCount || 0) + '</b></div>' +
+        (cov && cov.ownSkus != null ? '<div>Товаров в снимке теперь: <b>' + cov.ownSkus + '</b></div>' : '') +
+        '</div></div>' +
+        '<div class="radar-actions"><button class="btn btn-approve" data-radar-action="import-goto-today">Показать сводку</button></div>';
+      if (result) result.innerHTML = html;
+      showToast(res.duplicate ? 'Такой снимок уже импортирован' : 'Снимок импортирован');
+    }).catch(function (err) {
+      radarBusy = false;
+      if (result) result.innerHTML = '<p class="empty">' + esc(radarImportErrorText(err)) + '</p>';
+    });
+  }
+
   function openRadarSignal(signalId) {
     if (DEMO) return;
     radarReturnSection = radarSection;
@@ -2016,6 +2146,8 @@
       return;
     }
     if (action === 'recompute') { onRadarRecompute(); return; }
+    if (action === 'import-1c') { onRadarImport(); return; }
+    if (action === 'import-goto-today') { switchRadarSection('today'); return; }
     if (action === 'add-role') { onRadarAddRole(); return; }
     if (action === 'remove-role') { onRadarRemoveRole(actBtn.getAttribute('data-user')); return; }
     var signalId = actBtn.getAttribute('data-signal');
