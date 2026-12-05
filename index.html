@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=17">
+<link rel="stylesheet" href="styles.css?v=18">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -172,6 +172,7 @@
       <button id="draftReplyBtn" class="btn btn-ghost">✨ Сгенерировать ответ</button>
       <button id="addTopicBtn" class="btn btn-ghost">＋ В банк тем</button>
       <button id="addReviewBtn" class="btn btn-ghost">＋ В отзывы</button>
+      <button id="catalogSearchBtn" class="btn btn-ghost">🔍 Найти товар</button>
       <div id="draftBox" class="revise-box" hidden>
         <label for="draftCommentInput">Что исправить в ответе?</label>
         <textarea id="draftCommentInput" rows="3" placeholder="Например: короче, пригласи на замер, извинись за задержку…"></textarea>
@@ -204,6 +205,19 @@
         <button id="sendReviewBtn" class="btn btn-approve">Добавить отзыв</button>
         <button id="cancelReviewBtn" class="btn btn-ghost">Отмена</button>
       </div>
+      <!-- v18: поиск по каталогу сайта (п.7 плана max-bot-features-7):
+           поле поиска → GET /api/catalog-search?q= → результаты
+           (название + ссылка); тап вставляет URL в поле ответа,
+           текст ответа менеджер дописывает сам. Цен и остатков
+           в выдаче нет (их нет и в этом источнике). -->
+      <div id="catalogSearchBox" class="revise-box" hidden>
+        <label for="catalogSearchInput">Найти товар на сайте</label>
+        <input id="catalogSearchInput" type="text" maxlength="100" placeholder="Например: тион 4s, кронштейн 500…">
+        <button id="catalogSearchGoBtn" class="btn btn-approve">Найти</button>
+        <div id="catalogSearchResults" class="catalog-results"></div>
+        <p class="create-hint">Ссылка вставляется в поле ответа — проверьте, что это тот товар, и допишите текст сами.</p>
+        <button id="catalogSearchCancelBtn" class="btn btn-ghost">Закрыть</button>
+      </div>
       <button id="sendReplyBtn" class="btn btn-approve">Отправить</button>
     </div>
   </main>
@@ -231,7 +245,7 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="season.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="season.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

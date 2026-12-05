@@ -82,6 +82,14 @@
    В диалоге — кнопка «＋ В отзывы» (текст последнего входящего,
    автор — имя клиента; менеджер правит перед сохранением).
    Никакой авто-рассылки клиентам с просьбой оставить отзыв.
+   v18 (2026-12-06, Поиск по каталогу сайта, п.7 плана
+   max-bot-features-7): в диалоге — кнопка «🔍 Найти товар» рядом
+   с полем ответа: поле поиска → GET /api/catalog-search?q= (индекс
+   catalog-index.json в KV, сборщик tools/catalog-build-index.py
+   из sitemap.xml) → результаты (название + ссылка); тап вставляет
+   URL в поле ответа, текст ответа менеджер дописывает сам. Цен
+   и остатков в выдаче нет (их нет и в этом источнике). Если индекса
+   в KV нет — честное «Каталог ещё не загружен», не ошибка.
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -186,6 +194,14 @@
   var addReviewConsent = document.getElementById('addReviewConsent');
   var sendReviewBtn = document.getElementById('sendReviewBtn');
   var cancelReviewBtn = document.getElementById('cancelReviewBtn');
+  // v18: кнопка «🔍 Найти товар» в диалоге (п.7).
+  var catalogSearchBtn = document.getElementById('catalogSearchBtn');
+  var catalogSearchBox = document.getElementById('catalogSearchBox');
+  var catalogSearchInput = document.getElementById('catalogSearchInput');
+  var catalogSearchGoBtn = document.getElementById('catalogSearchGoBtn');
+  var catalogSearchResults = document.getElementById('catalogSearchResults');
+  var catalogSearchCancelBtn = document.getElementById('catalogSearchCancelBtn');
+  var catalogBusy = false; // идёт поиск — повторные нажатия блокируются
   var draftBusy = false; // идёт генерация черновика — повторные нажатия блокируются
   var toastEl = document.getElementById('toast');
   var toastTimer = null;
@@ -1456,6 +1472,10 @@
     // v15: форма «В банк тем» — закрыта при открытии диалога.
     addTopicBox.hidden = true;
     addTopicText.value = '';
+    // v18: форма поиска по каталогу — закрыта при открытии диалога.
+    catalogSearchBox.hidden = true;
+    catalogSearchInput.value = '';
+    catalogSearchResults.innerHTML = '';
 
     msgDetailCard.innerHTML =
       '<div class="post-meta">' + esc(fmtTime(c.last_date)) + '</div>' +
@@ -3436,6 +3456,90 @@
       });
   }
 
+  /* --- Поиск по каталогу сайта (п.7, v18).
+     GET /api/catalog-search?q= (индекс catalog-index.json в KV).
+     Результаты — название + ссылка; тап по названию вставляет URL
+     в поле ответа (текст ответа менеджер дописывает сам, ничего
+     не отправляется). Ссылка рядом — открыть карточку в новой
+     вкладке для проверки. Цен и остатков в выдаче нет. */
+  function catalogGet(q) {
+    return fetch(BACKEND_URL + '/api/catalog-search?q=' + encodeURIComponent(q), {
+      cache: 'no-store',
+      headers: initDataHeaders()
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data || !Array.isArray(res.data.results)) {
+          throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+        }
+        return res.data;
+      });
+  }
+
+  function onCatalogSearchOpen() {
+    if (!currentConv) return;
+    catalogSearchBox.hidden = false;
+    catalogSearchInput.focus();
+  }
+
+  function renderCatalogResults(data) {
+    if (data.indexed === false) {
+      catalogSearchResults.innerHTML = '<p class="empty">Каталог ещё не загружен — индекс обновляется раз в неделю. Попробуйте позже.</p>';
+      return;
+    }
+    if (!data.results.length) {
+      catalogSearchResults.innerHTML = '<p class="empty">Ничего не найдено — попробуйте другое название или модель.</p>';
+      return;
+    }
+    catalogSearchResults.innerHTML = data.results.map(function (r) {
+      return '<div class="catalog-result">' +
+        '<button class="catalog-name" data-catalog-url="' + esc(r.url) + '">' + esc(r.name) + '</button>' +
+        '<a class="catalog-url" href="' + esc(r.url) + '" target="_blank" rel="noopener">Открыть карточку ↗</a>' +
+        '</div>';
+    }).join('');
+  }
+
+  function onCatalogSearchGo() {
+    if (!currentConv || catalogBusy) return;
+    var q = catalogSearchInput.value.trim();
+    if (q.length < 2) {
+      window.alert('Запрос — минимум 2 знака.');
+      catalogSearchInput.focus();
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\\n' +
+        JSON.stringify({ q: q }, null, 2));
+      return;
+    }
+    catalogBusy = true;
+    catalogSearchGoBtn.disabled = true;
+    catalogSearchResults.innerHTML = loadingHtml('Идёт поиск…');
+    catalogGet(q)
+      .then(function (data) {
+        renderCatalogResults(data);
+      })
+      .catch(function (err) {
+        catalogSearchResults.innerHTML = '<p class="empty">Не удалось найти: ' +
+          esc(err && err.message ? err.message : err) + '</p>';
+      })
+      .then(function () {
+        catalogBusy = false;
+        catalogSearchGoBtn.disabled = false;
+      });
+  }
+
+  function onCatalogResultInsert(url) {
+    if (!url) return;
+    var cur = replyInput.value;
+    replyInput.value = cur.trim() ? cur.replace(/\s+$/, '') + '\n' + url : url;
+    catalogSearchBox.hidden = true;
+    catalogSearchInput.value = '';
+    catalogSearchResults.innerHTML = '';
+    replyInput.focus();
+    showToast('Ссылка вставлена — допишите текст ответа');
+  }
+
   function goBack() {
     if (tab === 'radar') {
       // v10: из детали сигнала — в раздел Радара, из раздела — на Посты.
@@ -3608,6 +3712,24 @@
   // v17: добавление отзыва из диалога.
   addReviewBtn.addEventListener('click', onAddReviewOpen);
   sendReviewBtn.addEventListener('click', onAddReviewSend);
+  // v18: поиск по каталогу сайта из диалога.
+  catalogSearchBtn.addEventListener('click', onCatalogSearchOpen);
+  catalogSearchGoBtn.addEventListener('click', onCatalogSearchGo);
+  catalogSearchInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      onCatalogSearchGo();
+    }
+  });
+  catalogSearchResults.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-catalog-url]');
+    if (btn) onCatalogResultInsert(btn.getAttribute('data-catalog-url'));
+  });
+  catalogSearchCancelBtn.addEventListener('click', function () {
+    catalogSearchBox.hidden = true;
+    catalogSearchInput.value = '';
+    catalogSearchResults.innerHTML = '';
+  });
   cancelReviewBtn.addEventListener('click', function () {
     addReviewBox.hidden = true;
     addReviewAuthor.value = '';

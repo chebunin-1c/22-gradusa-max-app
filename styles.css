@@ -516,3 +516,39 @@ img { max-width: 100%; }
 .ctor-topic-source .btn { width: auto; margin-top: 6px; }
 /* v16: погодная подсказка в блоке «Темы сезона» (п.4). */
 .season-hint { margin: 2px 0 8px; font-size: 14px; }
+/* v18: поиск по каталогу сайта в диалоге (п.7 плана max-bot-features-7).
+   Результат — название-кнопка (тап вставляет URL в поле ответа)
+   + ссылка «Открыть карточку» в новой вкладке. */
+.revise-box input[type="text"] {
+  width: 100%;
+  border: 1px solid var(--section-separator);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+}
+.catalog-results { margin-top: 10px; }
+.catalog-result { border-top: 1px solid var(--section-separator); padding: 8px 0; }
+.catalog-result:first-child { border-top: 0; }
+.catalog-name {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.catalog-url {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--link);
+  overflow-wrap: anywhere;
+}
