@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=15">
+<link rel="stylesheet" href="styles.css?v=16">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -121,6 +121,17 @@
       <label>💡 Из вопросов клиентов (<span id="ctorTopicsNewCount">…</span> новых)</label>
       <div id="ctorTopicChips" class="ctor-topic-chips"><p class="empty">Загрузка…</p></div>
     </div>
+    <!-- v16: чипы «Темы сезона» (п.4 плана max-bot-features-7):
+         темы текущего месяца (Asia/Irkutsk) из статичного season.json
+         (собран из copywriter/season-map.md) + погодная подсказка
+         из Open-Meteo; тап подставляет тему в поле выше (черновик
+         сам не создаётся). Не больше 4 чипов. Погода — только
+         подсказка для темы, температуру в текст поста не пишем. -->
+    <div class="revise-box" id="ctorSeasonBox">
+      <label>🌡️ Темы сезона — <span id="ctorSeasonMonth">…</span></label>
+      <div id="ctorSeasonHint" class="season-hint" hidden></div>
+      <div id="ctorSeasonChips" class="ctor-topic-chips"><p class="empty">Загрузка…</p></div>
+    </div>
     <div class="schedule-nets ctor-nets">
       <label><input type="checkbox" id="ctorVk" checked> ВК</label>
       <!-- Instagram: пока disabled — «требует подключения». Вердикт агента D
@@ -194,6 +205,7 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="app.js?v=15"></script>
+<script src="season.js?v=16"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

@@ -514,3 +514,5 @@ img { max-width: 100%; }
 .ctor-topic-chip { text-align: left; overflow-wrap: anywhere; }
 .ctor-topic-source { margin-top: 10px; font-size: 13px; color: var(--hint); }
 .ctor-topic-source .btn { width: auto; margin-top: 6px; }
+/* v16: погодная подсказка в блоке «Темы сезона» (п.4). */
+.season-hint { margin: 2px 0 8px; font-size: 14px; }
