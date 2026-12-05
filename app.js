@@ -68,6 +68,20 @@
    Температура в текст поста НЕ пишется. Чистая логика — в season.js
    (window.Season, без DOM). CONTENT-PLAN-VK.md не переписывается:
    карта питает незаполненные слоты 17–28 и черновики 29+.
+   v17 (2026-12-06, Отзывы → посты, п.6 плана max-bot-features-7):
+   пятая вкладка «⭐ Отзывы» (список с фильтром Новые / Утверждённые /
+   Использованные / Отклонённые + форма добавления: автор, текст
+   дословно, источник, галочка согласия на имя). «Создать пост» —
+   только у утверждённых отзывов: конструктор с темой
+   «Отзыв: <текст>» (+ « — <имя>», только с согласия; без согласия
+   имя не подставляется — buildReviewTopicJS, зеркало Worker);
+   при создании черновика — source_review_id в /api/constructor-create,
+   finish-create помечает отзыв used (только из approved).
+   Утверждает отзывы Юрий, отклоняет — Юрий или директор
+   (негативный отзыв — rejected с пометкой note, но хранится).
+   В диалоге — кнопка «＋ В отзывы» (текст последнего входящего,
+   автор — имя клиента; менеджер правит перед сохранением).
+   Никакой авто-рассылки клиентам с просьбой оставить отзыв.
    В запросах — только непрозрачные ключи (signalId), никаких цен/токенов.
    Команда /radar в боте (max-poller.py) открывает приложение на вкладке
    Радар; решения из чата бота не выполняются (нет initData).
@@ -164,6 +178,14 @@
   var addTopicText = document.getElementById('addTopicText');
   var sendTopicBtn = document.getElementById('sendTopicBtn');
   var cancelTopicBtn = document.getElementById('cancelTopicBtn');
+  // v17: кнопка «＋ В отзывы» в диалоге (п.6).
+  var addReviewBtn = document.getElementById('addReviewBtn');
+  var addReviewBox = document.getElementById('addReviewBox');
+  var addReviewAuthor = document.getElementById('addReviewAuthor');
+  var addReviewText = document.getElementById('addReviewText');
+  var addReviewConsent = document.getElementById('addReviewConsent');
+  var sendReviewBtn = document.getElementById('sendReviewBtn');
+  var cancelReviewBtn = document.getElementById('cancelReviewBtn');
   var draftBusy = false; // идёт генерация черновика — повторные нажатия блокируются
   var toastEl = document.getElementById('toast');
   var toastTimer = null;
@@ -209,6 +231,15 @@
   var topicsLoaded = false;
   var topicsFilter = 'new'; // 'new' | 'used' | 'rejected'
   var topicBusy = false; // идёт добавление темы в банк — повторные нажатия блокируются
+  // v17: Отзывы (п.6). ctorSourceReviewId — id отзыва, из которого
+  // создаётся черновик (finish-create пометит его used, только approved).
+  var reviewsView = document.getElementById('reviewsView');
+  var ctorTopicSourceLabel = document.getElementById('ctorTopicSourceLabel');
+  var ctorSourceReviewId = null;
+  var reviews = []; // отзывы из GET /api/reviews
+  var reviewsLoaded = false;
+  var reviewsFilter = 'new'; // 'new' | 'approved' | 'used' | 'rejected'
+  var reviewBusy = false; // идёт добавление отзыва — повторные нажатия блокируются
   // v7: оптимистичные лоадеры (только UI, без новых эндпоинтов).
   var createBar = document.getElementById('createBar');
   var openCreateBtn = document.getElementById('openCreateBtn');
@@ -466,6 +497,16 @@
     try {
       return !!(mx && mx.initDataUnsafe && mx.initDataUnsafe.user
         && Number(mx.initDataUnsafe.user.id) === YURI_ID);
+    } catch (e) { return false; }
+  }
+
+  // v17: директор (п.6) — отклоняет отзывы вместе с Юрием.
+  // Только для показа кнопки в клиенте; сервер проверяет сам (403).
+  var DIRECTOR_ID = 212485035;
+  function isDirector() {
+    try {
+      return !!(mx && mx.initDataUnsafe && mx.initDataUnsafe.user
+        && Number(mx.initDataUnsafe.user.id) === DIRECTOR_ID);
     } catch (e) { return false; }
   }
 
@@ -2562,6 +2603,7 @@
       createView.hidden = true;
       radarView.hidden = true;
       topicsView.hidden = true;
+      reviewsView.hidden = true;
       // v9: сначала хаб каналов; диалоги ВК — по тапу на карточку.
       // Сообщения грузятся лениво — только когда вкладка открыта впервые,
       // чтобы старт приложения не ждал медленный VK.
@@ -2582,6 +2624,7 @@
       msgHubView.hidden = true;
       msgChannelView.hidden = true;
       topicsView.hidden = true;
+      reviewsView.hidden = true;
       showRadar();
     } else if (name === 'topics') {
       // v15: Банк тем — четвёртая вкладка (п.5). Данные грузятся
@@ -2600,7 +2643,27 @@
       msgHubView.hidden = true;
       msgChannelView.hidden = true;
       topicsView.hidden = false;
+      reviewsView.hidden = true;
       loadTopicsBank();
+    } else if (name === 'reviews') {
+      // v17: Отзывы — пятая вкладка (п.6). Данные грузятся
+      // заново при каждом заходе: отзыв мог только что добавиться
+      // из диалога или утвердиться.
+      filtersEl.hidden = true;
+      if (viewSwitchEl) viewSwitchEl.hidden = true;
+      if (createBar) createBar.hidden = true;
+      listView.hidden = true;
+      calendarView.hidden = true;
+      detailView.hidden = true;
+      createView.hidden = true;
+      radarView.hidden = true;
+      msgListView.hidden = true;
+      msgDetailView.hidden = true;
+      msgHubView.hidden = true;
+      msgChannelView.hidden = true;
+      topicsView.hidden = true;
+      reviewsView.hidden = false;
+      loadReviews();
     } else {
       // v7: вкладки «Создать» больше нет — создание живёт панелью внутри
       // вкладки Посты (openCreatePanel), showList показывает кнопку.
@@ -2611,6 +2674,7 @@
       msgChannelView.hidden = true;
       radarView.hidden = true;
       topicsView.hidden = true;
+      reviewsView.hidden = true;
       showList();
     }
     window.scrollTo(0, 0);
@@ -2628,6 +2692,7 @@
     msgDetailView.hidden = true;
     radarView.hidden = true;
     topicsView.hidden = true;
+    reviewsView.hidden = true;
     createView.hidden = false;
     // v15: чипы «Из вопросов клиентов» — свежие при каждом открытии.
     loadCtorTopics();
@@ -2727,8 +2792,10 @@
     ctorCreateBtn.disabled = true;
     ctorCreateBtn.textContent = 'Отправка…';
     // v15: привязка к теме банка (п.5) — finish-create пометит её used.
+    // v17: привязка к отзыву (п.6) — finish-create пометит его used.
     var ctorPayload = { topic: topic, networks: networks, refs: ctorRefs };
     if (ctorSourceTopicId) ctorPayload.source_topic_id = ctorSourceTopicId;
+    if (ctorSourceReviewId) ctorPayload.source_review_id = ctorSourceReviewId;
     postToWorker('/api/constructor-create', ctorPayload)
       .then(function (data) {
         showToast('Принял, генерирую черновик…');
@@ -2857,13 +2924,31 @@
   // id — в source_topic_id при создании черновика.
   function setCtorTopicFromBank(id, text) {
     ctorSourceTopicId = id;
+    ctorSourceReviewId = null;
     ctorTopic.value = text;
     ctorTopicCount.textContent = String(text.length);
+    if (ctorTopicSourceLabel) ctorTopicSourceLabel.textContent =
+      '💡 Тема из банка тем — после создания черновика она будет помечена использованной.';
+    ctorTopicSource.hidden = false;
+  }
+
+  // Привязка конструктора к отзыву: тема «Отзыв: <текст>» (+ имя,
+  // только с согласия — buildReviewTopicJS, зеркало Worker),
+  // id — в source_review_id при создании черновика.
+  function setCtorReviewFromBank(id, review) {
+    ctorSourceReviewId = id;
+    ctorSourceTopicId = null;
+    var text = buildReviewTopicJS(review);
+    ctorTopic.value = text;
+    ctorTopicCount.textContent = String(text.length);
+    if (ctorTopicSourceLabel) ctorTopicSourceLabel.textContent =
+      '⭐ Отзыв — после создания черновика он будет помечен использованным.';
     ctorTopicSource.hidden = false;
   }
 
   function clearCtorSource() {
     ctorSourceTopicId = null;
+    ctorSourceReviewId = null;
     if (ctorTopicSource) ctorTopicSource.hidden = true;
   }
 
@@ -3056,6 +3141,301 @@
       });
   }
 
+  /* --- Отзывы клиентов → посты (п.6 плана max-bot-features-7, v17).
+     Раздел «Отзывы» (пятая вкладка): список с фильтром
+     Новые / Утверждённые / Использованные / Отклонённые + форма
+     добавления (автор, текст дословно, источник, согласие на имя).
+     «Создать пост» — только у утверждённых отзывов: переход
+     в конструктор с темой «Отзыв: <текст>» (+ имя, только с согласия).
+     «Утвердить» — только Юрий, «Отклонить» — Юрий или директор
+     (кнопки только у них, сервер проверяет сам). Негативный отзыв —
+     rejected с пометкой note, но хранится. Никакой авто-рассылки
+     клиентам с просьбой оставить отзыв — сбор только вручную. */
+  function buildReviewTopicJS(review) {
+    // Зеркало Worker buildReviewTopic: без согласия имя клиента
+    // не подставляется; итог — не длиннее 2000 знаков.
+    var text = String((review && review.text) || '').trim();
+    var author = (review && review.consent && typeof review.author === 'string')
+      ? review.author.trim() : '';
+    var suffix = author ? ' — ' + author : '';
+    var maxText = Math.max(0, 2000 - 'Отзыв: '.length - suffix.length);
+    var clipped = text.length > maxText ? text.slice(0, maxText) : text;
+    return 'Отзыв: ' + clipped + suffix;
+  }
+
+  var REVIEW_SOURCE_LABELS = { vk: 'ВК', phone: 'Телефон', shop: 'В магазине', other: 'Другое' };
+
+  function reviewsGet(path) {
+    return fetch(BACKEND_URL + path, {
+      cache: 'no-store',
+      headers: initDataHeaders()
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+      .then(function (res) {
+        if (!res.data || !Array.isArray(res.data.reviews)) {
+          throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+        }
+        return res.data;
+      });
+  }
+
+  function fmtReviewDate(r) {
+    var s = r.date || r.created_at || '';
+    return s ? String(s).slice(0, 10) : '';
+  }
+
+  function reviewStatusBadge(r) {
+    if (r.status === 'used') {
+      return '<span class="badge st-approved">использован' +
+        (r.used_post_no ? ' в № ' + esc(r.used_post_no) : '') + '</span>';
+    }
+    if (r.status === 'approved') return '<span class="badge st-approved">утверждён</span>';
+    if (r.status === 'rejected') return '<span class="badge st-review">отклонён</span>';
+    return '<span class="badge st-pending">новый</span>';
+  }
+
+  function loadReviews() {
+    if (DEMO) {
+      reviews = [];
+      reviewsLoaded = true;
+      renderReviews();
+      return;
+    }
+    reviewsView.innerHTML = loadingHtml('Загрузка отзывов…');
+    reviewsGet('/api/reviews')
+      .then(function (data) {
+        reviews = data.reviews || [];
+        reviewsLoaded = true;
+        renderReviews();
+      })
+      .catch(function () {
+        reviewsView.innerHTML = '<p class="empty">Не удалось загрузить отзывы. Откройте вкладку ещё раз.</p>';
+      });
+  }
+
+  function renderReviews() {
+    var counts = { new: 0, approved: 0, used: 0, rejected: 0 };
+    reviews.forEach(function (r) { if (counts[r.status] !== undefined) counts[r.status]++; });
+    var chips = [['new', 'Новые'], ['approved', 'Утверждённые'], ['used', 'Использованные'], ['rejected', 'Отклонённые']].map(function (f) {
+      return '<button data-reviews-filter="' + f[0] + '" class="chip' +
+        (reviewsFilter === f[0] ? ' active' : '') + '">' + f[1] + ' (' + counts[f[0]] + ')</button>';
+    }).join('');
+    // Форма добавления: текст — дословно, без приукрашивания.
+    var form = '<div class="revise-box">' +
+      '<label for="reviewAuthor">Автор отзыва</label>' +
+      '<input id="reviewAuthor" type="text" maxlength="200" placeholder="Имя клиента…">' +
+      '<label for="reviewText">Текст отзыва — дословно, без приукрашивания</label>' +
+      '<textarea id="reviewText" rows="4" placeholder="Текст отзыва клиента…"></textarea>' +
+      '<label for="reviewSource">Источник</label>' +
+      '<select id="reviewSource">' +
+      '<option value="vk">ВК</option><option value="phone">Телефон</option>' +
+      '<option value="shop">В магазине</option><option value="other" selected>Другое</option>' +
+      '</select>' +
+      '<label><input type="checkbox" id="reviewConsent"> Клиент согласен, что его имя будет в посте</label>' +
+      '<p class="create-hint">Без галочки согласия имя клиента в черновик не подставляется. Отзыв попадёт в посты только после утверждения Юрием.</p>' +
+      '<button class="btn btn-approve" data-review-add>Добавить отзыв</button>' +
+      '</div>';
+    var shown = reviews.filter(function (r) { return r.status === reviewsFilter; });
+    var list = shown.length ? shown.map(function (r) {
+      var consentNote = r.consent
+        ? 'имя — с согласия'
+        : 'без согласия — имя не пойдёт в пост';
+      return '<article class="post-card topic-card">' +
+        '<div class="post-info">' +
+        '<div class="post-title topic-text">' + esc(r.text) + '</div>' +
+        '<div class="post-meta">' + esc(r.author || '') + ' • ' +
+        esc(REVIEW_SOURCE_LABELS[r.source] || r.source || '') + ' • ' +
+        esc(fmtReviewDate(r)) + ' • добавил: ' + esc(r.added_by || '') + '</div>' +
+        '<div class="post-meta">' + esc(consentNote) +
+        (r.note ? ' • пометка: ' + esc(r.note) : '') + '</div>' +
+        reviewStatusBadge(r) +
+        '<div class="topic-actions">' +
+        (r.status === 'approved'
+          ? '<button class="btn btn-approve" data-review-create="' + esc(r.id) + '">Создать пост</button>' : '') +
+        (r.status === 'new' && isYuri()
+          ? ' <button class="btn btn-approve" data-review-approve="' + esc(r.id) + '">Утвердить</button>' : '') +
+        (r.status === 'new' && (isYuri() || isDirector())
+          ? ' <button class="btn btn-ghost" data-review-reject="' + esc(r.id) + '">Отклонить</button>' : '') +
+        ((r.status === 'new' || r.status === 'approved') && !r.consent
+          ? ' <button class="btn btn-ghost" data-review-consent="' + esc(r.id) + '">✓ Есть согласие на имя</button>' : '') +
+        '</div>' +
+        '</div></article>';
+    }).join('') : '<p class="empty">В этой группе отзывов пока нет.</p>';
+    reviewsView.innerHTML = form + '<div class="filters">' + chips + '</div>' + list;
+  }
+
+  function onReviewAdd() {
+    if (reviewBusy) return;
+    var authorEl = document.getElementById('reviewAuthor');
+    var textEl = document.getElementById('reviewText');
+    var sourceEl = document.getElementById('reviewSource');
+    var consentEl = document.getElementById('reviewConsent');
+    if (!authorEl || !textEl) return;
+    var author = authorEl.value.trim();
+    var text = textEl.value.trim();
+    if (!author) {
+      window.alert('Укажите автора отзыва.');
+      authorEl.focus();
+      return;
+    }
+    if (text.length < 10) {
+      window.alert('Текст отзыва — минимум 10 знаков.');
+      textEl.focus();
+      return;
+    }
+    if (text.length > 2000) {
+      window.alert('Текст слишком длинный — до 2000 знаков.');
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ author: author, text: text.slice(0, 120),
+          source: sourceEl ? sourceEl.value : 'other',
+          consent: !!(consentEl && consentEl.checked) }, null, 2));
+      return;
+    }
+    reviewBusy = true;
+    postToWorker('/api/reviews', {
+      author: author,
+      text: text,
+      source: sourceEl ? sourceEl.value : 'other',
+      consent: !!(consentEl && consentEl.checked)
+    })
+      .then(function () {
+        showToast('Отзыв добавлен');
+        loadReviews();
+      })
+      .catch(function (err) {
+        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () { reviewBusy = false; });
+  }
+
+  function onReviewApprove(id) {
+    if (!window.confirm('Утвердить отзыв? После этого из него можно будет создать черновик поста.')) return;
+    postToWorker('/api/reviews/' + encodeURIComponent(id), { status: 'approved' })
+      .then(function () {
+        showToast('Отзыв утверждён');
+        loadReviews();
+      })
+      .catch(function (err) {
+        window.alert('Не утверждено: ' + (err && err.message ? err.message : err));
+      });
+  }
+
+  function onReviewReject(id) {
+    if (!window.confirm('Отклонить отзыв? Негативные отзывы хранятся для работы над ошибками и не идут в посты.')) return;
+    var note = '';
+    if (typeof window.prompt === 'function') {
+      try {
+        var v = window.prompt('Пометка для отклонённого отзыва (необязательно): например, «негативный — работа над ошибками»', '');
+        if (v === null) return;
+        note = v;
+      } catch (e) { note = ''; }
+    }
+    var payload = { status: 'rejected' };
+    if (note.trim()) payload.note = note.trim();
+    postToWorker('/api/reviews/' + encodeURIComponent(id), payload)
+      .then(function () {
+        showToast('Отзыв отклонён');
+        loadReviews();
+      })
+      .catch(function (err) {
+        window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+      });
+  }
+
+  function onReviewConsent(id) {
+    postToWorker('/api/reviews/' + encodeURIComponent(id), { consent: true })
+      .then(function () {
+        showToast('Согласие на имя отмечено');
+        loadReviews();
+      })
+      .catch(function (err) {
+        window.alert('Не отмечено: ' + (err && err.message ? err.message : err));
+      });
+  }
+
+  function onReviewCreate(id) {
+    var r = null;
+    for (var i = 0; i < reviews.length; i++) {
+      if (reviews[i].id === id) { r = reviews[i]; break; }
+    }
+    if (!r) return;
+    setCtorReviewFromBank(r.id, r);
+    showTab('posts');
+    openCreatePanel();
+  }
+
+  /* --- Добавление отзыва из диалога (п.6, v17).
+     Берёт текст последнего входящего сообщения — дословно, автор —
+     имя клиента из диалога; менеджер правит перед сохранением.
+     Галочка согласия — только если клиент согласился, что его имя
+     будет в посте. Источник — ВК. Отзыв не заменяет ответ клиенту:
+     на сообщение отвечают в диалоге как обычно. */
+  function onAddReviewOpen() {
+    if (!currentConv) return;
+    var m = lastIncomingMessage();
+    if (!m) {
+      window.alert('В диалоге нет входящего сообщения с текстом — добавить нечего.');
+      return;
+    }
+    addReviewAuthor.value = currentConv.name || '';
+    addReviewText.value = (m.text || '').trim();
+    if (addReviewConsent) addReviewConsent.checked = false;
+    addReviewBox.hidden = false;
+    addReviewText.focus();
+  }
+
+  function onAddReviewSend() {
+    if (!currentConv || reviewBusy) return;
+    var author = addReviewAuthor.value.trim();
+    var text = addReviewText.value.trim();
+    if (!author) {
+      window.alert('Укажите автора отзыва.');
+      addReviewAuthor.focus();
+      return;
+    }
+    if (text.length < 10) {
+      window.alert('Текст отзыва — минимум 10 знаков.');
+      addReviewText.focus();
+      return;
+    }
+    if (text.length > 2000) {
+      window.alert('Текст слишком длинный — до 2000 знаков.');
+      return;
+    }
+    if (DEMO) {
+      window.alert('Демо-режим. Worker получил бы:\n' +
+        JSON.stringify({ author: author, text: text.slice(0, 120),
+          source: 'vk', consent: !!(addReviewConsent && addReviewConsent.checked) }, null, 2));
+      return;
+    }
+    reviewBusy = true;
+    sendReviewBtn.disabled = true;
+    postToWorker('/api/reviews', {
+      author: author,
+      text: text,
+      source: 'vk',
+      consent: !!(addReviewConsent && addReviewConsent.checked)
+    })
+      .then(function () {
+        addReviewBox.hidden = true;
+        addReviewAuthor.value = '';
+        addReviewText.value = '';
+        if (addReviewConsent) addReviewConsent.checked = false;
+        reviewsLoaded = false; // отзывы перечитаются при следующем заходе
+        showToast('Отзыв добавлен');
+      })
+      .catch(function (err) {
+        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+      })
+      .then(function () {
+        reviewBusy = false;
+        sendReviewBtn.disabled = false;
+      });
+  }
+
   function goBack() {
     if (tab === 'radar') {
       // v10: из детали сигнала — в раздел Радара, из раздела — на Посты.
@@ -3065,6 +3445,11 @@
     }
     if (tab === 'topics') {
       // v15: из Банка тем — на Посты.
+      showTab('posts');
+      return;
+    }
+    if (tab === 'reviews') {
+      // v17: из Отзывов — на Посты.
       showTab('posts');
       return;
     }
@@ -3188,6 +3573,47 @@
     addTopicBox.hidden = true;
     addTopicText.value = '';
   });
+  // v17: Отзывы — клики по фильтрам, форме добавления, «Создать пост»,
+  // «Утвердить», «Отклонить», «Есть согласие на имя».
+  reviewsView.addEventListener('click', function (e) {
+    var filterBtn = e.target.closest('[data-reviews-filter]');
+    if (filterBtn) {
+      reviewsFilter = filterBtn.getAttribute('data-reviews-filter');
+      renderReviews();
+      return;
+    }
+    var addBtn = e.target.closest('[data-review-add]');
+    if (addBtn) {
+      onReviewAdd();
+      return;
+    }
+    var createBtn = e.target.closest('[data-review-create]');
+    if (createBtn) {
+      onReviewCreate(createBtn.getAttribute('data-review-create'));
+      return;
+    }
+    var approveBtn = e.target.closest('[data-review-approve]');
+    if (approveBtn) {
+      onReviewApprove(approveBtn.getAttribute('data-review-approve'));
+      return;
+    }
+    var rejectBtn = e.target.closest('[data-review-reject]');
+    if (rejectBtn) {
+      onReviewReject(rejectBtn.getAttribute('data-review-reject'));
+      return;
+    }
+    var consentBtn = e.target.closest('[data-review-consent]');
+    if (consentBtn) onReviewConsent(consentBtn.getAttribute('data-review-consent'));
+  });
+  // v17: добавление отзыва из диалога.
+  addReviewBtn.addEventListener('click', onAddReviewOpen);
+  sendReviewBtn.addEventListener('click', onAddReviewSend);
+  cancelReviewBtn.addEventListener('click', function () {
+    addReviewBox.hidden = true;
+    addReviewAuthor.value = '';
+    addReviewText.value = '';
+    if (addReviewConsent) addReviewConsent.checked = false;
+  });
   cancelImageBtn.addEventListener('click', function () {
     imageBox.hidden = true;
     imageCommentInput.value = '';
@@ -3285,6 +3711,7 @@
     if (startParam === 'messages' || q.get('tab') === 'messages') showTab('messages');
     else if (startParam === 'radar' || q.get('tab') === 'radar') showTab('radar');
     else if (startParam === 'topics' || q.get('tab') === 'topics') showTab('topics');
+    else if (startParam === 'reviews' || q.get('tab') === 'reviews') showTab('reviews');
   } catch (e) {}
   loadPosts();
   // Сообщения грузятся лениво из showTab('messages'), а не на старте:

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=16">
+<link rel="stylesheet" href="styles.css?v=17">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -25,6 +25,7 @@
     <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
     <button data-tab="radar" class="tab">📡 Радар</button>
     <button data-tab="topics" class="tab">💡 Банк тем</button>
+    <button data-tab="reviews" class="tab">⭐ Отзывы</button>
   </nav>
 
   <!-- v7: кнопка создания поста — на странице Постов, вкладки «Создать» больше нет. -->
@@ -110,7 +111,7 @@
       <textarea id="ctorTopic" rows="5" placeholder="Например: Мирон объясняет, почему кондиционер лучше ставить весной, пока нет очередей…" maxlength="2000"></textarea>
       <div class="ctor-count"><span id="ctorTopicCount">0</span>/2000 (минимум 10 знаков)</div>
       <div id="ctorTopicSource" class="ctor-topic-source" hidden>
-        💡 Тема из банка тем — после создания черновика она будет помечена использованной.
+        <span id="ctorTopicSourceLabel">💡 Тема из банка тем — после создания черновика она будет помечена использованной.</span>
         <button id="ctorTopicUnlinkBtn" class="btn btn-ghost" type="button">✕ Убрать привязку</button>
       </div>
     </div>
@@ -170,6 +171,7 @@
       <textarea id="replyInput" rows="3" placeholder="Напишите ответ — уйдёт в ВК от имени группы…"></textarea>
       <button id="draftReplyBtn" class="btn btn-ghost">✨ Сгенерировать ответ</button>
       <button id="addTopicBtn" class="btn btn-ghost">＋ В банк тем</button>
+      <button id="addReviewBtn" class="btn btn-ghost">＋ В отзывы</button>
       <div id="draftBox" class="revise-box" hidden>
         <label for="draftCommentInput">Что исправить в ответе?</label>
         <textarea id="draftCommentInput" rows="3" placeholder="Например: короче, пригласи на замер, извинись за задержку…"></textarea>
@@ -187,6 +189,21 @@
         <button id="sendTopicBtn" class="btn btn-approve">Добавить в банк тем</button>
         <button id="cancelTopicBtn" class="btn btn-ghost">Отмена</button>
       </div>
+      <!-- v17: добавление отзыва из диалога (п.6 плана max-bot-features-7):
+           текст последнего входящего сообщения — дословно, автор — имя
+           клиента из диалога; менеджер правит перед сохранением.
+           Галочка согласия — только если клиент согласился, что его
+           имя будет в посте; без неё имя в черновик не подставляется. -->
+      <div id="addReviewBox" class="revise-box" hidden>
+        <label for="addReviewAuthor">Автор отзыва</label>
+        <input id="addReviewAuthor" type="text" maxlength="200" placeholder="Имя клиента…">
+        <label for="addReviewText">Текст отзыва — дословно, без приукрашивания</label>
+        <textarea id="addReviewText" rows="4" placeholder="Текст отзыва клиента…"></textarea>
+        <label class="net-disabled"><input type="checkbox" id="addReviewConsent"> Клиент согласен, что его имя будет в посте</label>
+        <p class="create-hint">Источник — ВК (диалог). Отзыв попадёт в раздел «Отзывы» со статусом «новый»; в пост — только после утверждения Юрием.</p>
+        <button id="sendReviewBtn" class="btn btn-approve">Добавить отзыв</button>
+        <button id="cancelReviewBtn" class="btn btn-ghost">Отмена</button>
+      </div>
       <button id="sendReplyBtn" class="btn btn-approve">Отправить</button>
     </div>
   </main>
@@ -197,6 +214,15 @@
        с подставленной темой. Содержимое полностью рендерит app.js. -->
   <main id="topicsView" class="list-view" hidden></main>
 
+  <!-- v17: Отзывы клиентов → посты (п.6 плана max-bot-features-7).
+       Пятая вкладка: список отзывов с фильтром (Новые / Утверждённые /
+       Использованные / Отклонённые) + форма добавления, кнопка
+       «Создать пост» — только у утверждённых отзывов, переход
+       в конструктор с темой «Отзыв: <текст>» (+ имя, только с согласия).
+       Содержимое полностью рендерит app.js. Никакой авто-рассылки
+       клиентам с просьбой оставить отзыв — сбор только вручную. -->
+  <main id="reviewsView" class="list-view" hidden></main>
+
   <!-- v10: Радар рынка (P3) — третья вкладка. Содержимое полностью
        рендерит app.js (разделы «За сегодня» / Товары / Сигналы / Акции /
        Источники / В работе / Сводка / Доступ для директора). Никаких
@@ -205,7 +231,7 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="season.js?v=16"></script>
-<script src="app.js?v=16"></script>
+<script src="season.js?v=17"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
