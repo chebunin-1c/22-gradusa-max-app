@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>22 градуса — контент</title>
 <script src="https://st.max.ru/js/max-web-app.js"></script>
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=21">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ctext y='24' font-size='24'%3E22%C2%B0%3C/text%3E%3C/svg%3E">
 </head>
 <body>
@@ -20,12 +20,14 @@
     Открыто не в MAX: кнопки покажут, что было бы отправлено, данные не загружаются.
   </div>
 
+  <!-- v2: таб-бар — один ряд из 5 сегментов (иконка над короткой подписью).
+       «Сообщения» → «Диалоги»: 9 букв не влезали в сегмент на 360px. -->
   <nav class="tabs" id="tabs">
-    <button data-tab="posts" class="tab active">📋 Посты</button>
-    <button data-tab="messages" class="tab">💬 Сообщения <span id="msgBadge" class="msg-badge" hidden></span></button>
-    <button data-tab="radar" class="tab">📡 Радар</button>
-    <button data-tab="topics" class="tab">💡 Банк тем</button>
-    <button data-tab="reviews" class="tab">⭐ Отзывы</button>
+    <button data-tab="posts" class="tab active"><span class="tab-icon">📋</span><span class="tab-label">Посты</span></button>
+    <button data-tab="messages" class="tab"><span class="tab-icon">💬</span><span class="tab-label">Диалоги</span><span id="msgBadge" class="msg-badge" hidden></span></button>
+    <button data-tab="radar" class="tab"><span class="tab-icon">📡</span><span class="tab-label">Радар</span></button>
+    <button data-tab="topics" class="tab"><span class="tab-icon">💡</span><span class="tab-label">Банк тем</span></button>
+    <button data-tab="reviews" class="tab"><span class="tab-icon">⭐</span><span class="tab-label">Отзывы</span></button>
   </nav>
 
   <!-- v7: кнопка создания поста — на странице Постов, вкладки «Создать» больше нет. -->
@@ -56,7 +58,9 @@
     <div id="detailCard" class="detail-card"></div>
     <div class="actions" id="actions">
       <button id="approveBtn" class="btn btn-approve">✅ Утвердить</button>
-      <button id="reviseBtn" class="btn btn-revise">↩️ На переделку</button>
+      <!-- v2: «На переделку» — ghost, а не синяя: один primary (Утвердить)
+           на экран, два сильных цвета рядом конкурировали. -->
+      <button id="reviseBtn" class="btn btn-ghost">↩️ На переделку</button>
       <button id="imageBtn" class="btn btn-ghost">🖼️ Заменить картинку</button>
       <button id="regenTextBtn" class="btn btn-ghost">↻ Перегенерировать текст</button>
     </div>
@@ -247,7 +251,7 @@
 
   <div id="toast" class="toast" hidden></div>
 </div>
-<script src="season.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="season.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>
