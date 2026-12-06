@@ -257,6 +257,11 @@
   var seasonChipsNow = [];
   var topics = []; // темы банка из GET /api/topics-bank
   var topicsLoaded = false;
+  // R-01 (цикл 2): версия документа банка из последнего GET —
+  // шлётся в каждом POST банка; null — версия неизвестна (POST без
+  // version, legacy-путь сервера). 0 — пустой документ, тоже не шлётся
+  // (сервер считает version < 1 невалидной, 400).
+  var topicsVersion = null;
   var topicsFilter = 'new'; // 'new' | 'used' | 'rejected'
   var topicBusy = false; // идёт добавление темы в банк — повторные нажатия блокируются
   // v17: Отзывы (п.6). ctorSourceReviewId — id отзыва, из которого
@@ -266,6 +271,9 @@
   var ctorSourceReviewId = null;
   var reviews = []; // отзывы из GET /api/reviews
   var reviewsLoaded = false;
+  // R-01 (цикл 2): версия документа отзывов из последнего GET —
+  // шлётся в каждом POST отзывов; null — версия неизвестна.
+  var reviewsVersion = null;
   var reviewsFilter = 'new'; // 'new' | 'approved' | 'used' | 'rejected'
   var reviewBusy = false; // идёт добавление отзыва — повторные нажатия блокируются
   // v7: оптимистичные лоадеры (только UI, без новых эндпоинтов).
@@ -990,6 +998,9 @@
 
   // v5: общий POST на Worker с initData в теле (как /api/decisions).
   // Возвращает {status, data}; при data.ok === false бросает Error.
+  // R-01: к ошибке прикладываются HTTP-статус и тело ответа сервера —
+  // обработчики банка/отзывов отличают 409 (конфликт версий) от
+  // прочих ошибок, не меняя их поведение.
   function postToWorker(path, payload) {
     payload.initData = (mx && mx.initData) || '';
     return fetch(BACKEND_URL + path, {
@@ -1000,9 +1011,92 @@
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
       .then(function (res) {
-        if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+        if (!res.data.ok) {
+          var err = new Error(res.data.error || ('HTTP ' + res.status));
+          err.status = res.status;
+          err.serverData = res.data;
+          throw err;
+        }
         return res.data;
       });
+  }
+
+  // R-01 (цикл 2): версионирование банка тем и отзывов.
+  // Добавляет version документа в тело POST, если версия известна
+  // и валидна (>= 1). Без version сервер пишет по legacy-пути
+  // (без проверки) — так POST работает и до первого GET.
+  function withDocVersion(payload, version) {
+    if (Number.isInteger(version) && version >= 1) payload.version = version;
+    return payload;
+  }
+
+  // R-01: обработка 409 от сервера (документ изменился с момента
+  // последнего GET). Возвращает true, если ошибка — конфликт версий:
+  // показывает пользователю конфликт и предлагает обновить данные
+  // (свежий GET через refreshFn). Введённые данные НЕ трогаются —
+  // текст остаётся в поле, повторить можно после обновления.
+  // Остальные ошибки — false, их поведение не меняется.
+  function handleDocConflict(err, refreshFn, label) {
+    if (!err || err.status !== 409) return false;
+    if (window.confirm('Данные изменились: ' + label +
+        ' уже обновлены. Обновить данные? Введённый текст останется на месте.')) {
+      refreshFn();
+    }
+    return true;
+  }
+
+  // R-01: тихий перечит GET для обновления хранимой версии (и списка)
+  // после успешного POST или после 409. DOM не трогает, кроме
+  // перерисовки уже открытой вкладки.
+  function refreshTopicsVersion() {
+    if (DEMO) return;
+    topicsGet('/api/topics-bank')
+      .then(function (data) {
+        topics = data.topics || [];
+        if (topicsLoaded) renderTopicsBank();
+      })
+      .catch(function () { /* версия останется прежней — повтор покажет тот же конфликт */ });
+  }
+
+  function refreshReviewsVersion() {
+    if (DEMO) return;
+    reviewsGet('/api/reviews')
+      .then(function (data) {
+        reviews = data.reviews || [];
+        if (reviewsLoaded) {
+          // R-01: перерисовка пересоздаёт форму добавления — черновик
+          // отзыва (и открытость формы) сохранить через перерисовку.
+          var formEl = document.getElementById('reviewAddForm');
+          var draft = null;
+          if (formEl) {
+            var aEl = document.getElementById('reviewAuthor');
+            var tEl = document.getElementById('reviewText');
+            var sEl = document.getElementById('reviewSource');
+            var cEl = document.getElementById('reviewConsent');
+            draft = {
+              open: !formEl.hidden,
+              author: aEl ? aEl.value : '',
+              text: tEl ? tEl.value : '',
+              source: sEl ? sEl.value : '',
+              consent: !!(cEl && cEl.checked)
+            };
+          }
+          renderReviews();
+          if (draft) {
+            var form2 = document.getElementById('reviewAddForm');
+            if (form2) form2.hidden = !draft.open;
+            var a2 = document.getElementById('reviewAuthor');
+            var t2 = document.getElementById('reviewText');
+            var s2 = document.getElementById('reviewSource');
+            var c2 = document.getElementById('reviewConsent');
+            if (a2) a2.value = draft.author;
+            if (t2) t2.value = draft.text;
+            if (s2 && draft.source) s2.value = draft.source;
+            if (c2) c2.checked = draft.consent;
+          }
+        }
+      })
+      .catch(function () { /* версия останется прежней — повтор покажет тот же конфликт */ });
   }
 
   // v5: планирование публикации. v9: тот же вызов работает и как
@@ -3073,6 +3167,10 @@
         if (!res.data || !Array.isArray(res.data.topics)) {
           throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
         }
+        // R-01: запоминаем версию документа для следующих POST.
+        if (Number.isInteger(res.data.version) && res.data.version >= 0) {
+          topicsVersion = res.data.version;
+        }
         return res.data;
       });
   }
@@ -3139,13 +3237,16 @@
 
   function onTopicReject(id) {
     if (!window.confirm('Отклонить тему? Она уйдёт из новых и не попадёт в посты.')) return;
-    postToWorker('/api/topics-bank/' + encodeURIComponent(id), { status: 'rejected' })
+    postToWorker('/api/topics-bank/' + encodeURIComponent(id),
+      withDocVersion({ status: 'rejected' }, topicsVersion))
       .then(function () {
         showToast('Тема отклонена');
         loadTopicsBank();
       })
       .catch(function (err) {
-        window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+        if (!handleDocConflict(err, refreshTopicsVersion, 'банк тем')) {
+          window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+        }
       });
   }
 
@@ -3349,21 +3450,26 @@
     }
     topicBusy = true;
     sendTopicBtn.disabled = true;
-    postToWorker('/api/topics-bank', {
+    postToWorker('/api/topics-bank', withDocVersion({
       peer_id: currentConv.peer_id,
       message_id: m.id,
       text: text,
       source_name: currentConv.name || '',
       source_date: m.date ? new Date(m.date * 1000).toISOString() : ''
-    })
+    }, topicsVersion))
       .then(function (data) {
         addTopicBox.hidden = true;
         addTopicText.value = '';
         topicsLoaded = false; // банк перечитается при следующем заходе
+        refreshTopicsVersion(); // R-01: сервер поднял версию — обновить хранимую
         showToast(data.duplicate ? 'Этот вопрос уже в банке тем' : 'Добавлено в банк тем');
       })
       .catch(function (err) {
-        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        // R-01: при 409 текст в addTopicText НЕ стирается, ящик не
+        // закрывается — пользователь обновляет данные и повторяет.
+        if (!handleDocConflict(err, refreshTopicsVersion, 'банк тем')) {
+          window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        }
       })
       .then(function () {
         topicBusy = false;
@@ -3404,6 +3510,10 @@
       .then(function (res) {
         if (!res.data || !Array.isArray(res.data.reviews)) {
           throw new Error((res.data && res.data.error) || ('HTTP ' + res.status));
+        }
+        // R-01: запоминаем версию документа для следующих POST.
+        if (Number.isInteger(res.data.version) && res.data.version >= 0) {
+          reviewsVersion = res.data.version;
         }
         return res.data;
       });
@@ -3527,31 +3637,37 @@
       return;
     }
     reviewBusy = true;
-    postToWorker('/api/reviews', {
+    postToWorker('/api/reviews', withDocVersion({
       author: author,
       text: text,
       source: sourceEl ? sourceEl.value : 'other',
       consent: !!(consentEl && consentEl.checked)
-    })
+    }, reviewsVersion))
       .then(function () {
         showToast('Отзыв добавлен');
         loadReviews();
       })
       .catch(function (err) {
-        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        // R-01: при 409 форма не очищается — текст и автор сохранены.
+        if (!handleDocConflict(err, refreshReviewsVersion, 'отзывы')) {
+          window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        }
       })
       .then(function () { reviewBusy = false; });
   }
 
   function onReviewApprove(id) {
     if (!window.confirm('Утвердить отзыв? После этого из него можно будет создать черновик поста.')) return;
-    postToWorker('/api/reviews/' + encodeURIComponent(id), { status: 'approved' })
+    postToWorker('/api/reviews/' + encodeURIComponent(id),
+      withDocVersion({ status: 'approved' }, reviewsVersion))
       .then(function () {
         showToast('Отзыв утверждён');
         loadReviews();
       })
       .catch(function (err) {
-        window.alert('Не утверждено: ' + (err && err.message ? err.message : err));
+        if (!handleDocConflict(err, refreshReviewsVersion, 'отзывы')) {
+          window.alert('Не утверждено: ' + (err && err.message ? err.message : err));
+        }
       });
   }
 
@@ -3565,7 +3681,7 @@
         note = v;
       } catch (e) { note = ''; }
     }
-    var payload = { status: 'rejected' };
+    var payload = withDocVersion({ status: 'rejected' }, reviewsVersion);
     if (note.trim()) payload.note = note.trim();
     postToWorker('/api/reviews/' + encodeURIComponent(id), payload)
       .then(function () {
@@ -3573,18 +3689,23 @@
         loadReviews();
       })
       .catch(function (err) {
-        window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+        if (!handleDocConflict(err, refreshReviewsVersion, 'отзывы')) {
+          window.alert('Не отклонено: ' + (err && err.message ? err.message : err));
+        }
       });
   }
 
   function onReviewConsent(id) {
-    postToWorker('/api/reviews/' + encodeURIComponent(id), { consent: true })
+    postToWorker('/api/reviews/' + encodeURIComponent(id),
+      withDocVersion({ consent: true }, reviewsVersion))
       .then(function () {
         showToast('Согласие на имя отмечено');
         loadReviews();
       })
       .catch(function (err) {
-        window.alert('Не отмечено: ' + (err && err.message ? err.message : err));
+        if (!handleDocConflict(err, refreshReviewsVersion, 'отзывы')) {
+          window.alert('Не отмечено: ' + (err && err.message ? err.message : err));
+        }
       });
   }
 
@@ -3645,22 +3766,27 @@
     }
     reviewBusy = true;
     sendReviewBtn.disabled = true;
-    postToWorker('/api/reviews', {
+    postToWorker('/api/reviews', withDocVersion({
       author: author,
       text: text,
       source: 'vk',
       consent: !!(addReviewConsent && addReviewConsent.checked)
-    })
+    }, reviewsVersion))
       .then(function () {
         addReviewBox.hidden = true;
         addReviewAuthor.value = '';
         addReviewText.value = '';
         if (addReviewConsent) addReviewConsent.checked = false;
         reviewsLoaded = false; // отзывы перечитаются при следующем заходе
+        refreshReviewsVersion(); // R-01: сервер поднял версию — обновить хранимую
         showToast('Отзыв добавлен');
       })
       .catch(function (err) {
-        window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        // R-01: при 409 текст в addReviewText НЕ стирается, ящик не
+        // закрывается — пользователь обновляет данные и повторяет.
+        if (!handleDocConflict(err, refreshReviewsVersion, 'отзывы')) {
+          window.alert('Не добавлено: ' + (err && err.message ? err.message : err));
+        }
       })
       .then(function () {
         reviewBusy = false;
@@ -4012,28 +4138,8 @@
     commentInput.value = '';
   });
 
-  // Этап 7 (F-05): ошибки загрузки различают причину, а не один общий текст.
-  // 401 — истёк initData (повтор не поможет, надо открыть приложение заново);
-  // 404 — на сервере нет данных; остальное (502/сеть) — проблема на сервере,
-  // поможет повтор. Тексты — короткие, без технического жаргона.
-  // what: 'посты' | 'сообщения'. Кнопка retry — только когда повтор имеет смысл.
-  function loadErrorHtml(status, what) {
-    var text;
-    if (status === 401) text = 'Сеанс закончился — закройте и откройте приложение заново.';
-    else if (status === 404) text = (what === 'посты'
-      ? 'Посты ещё не загружены — обратитесь к Юрию.'
-      : 'Сообщения недоступны — обратитесь к Юрию.');
-    else text = 'Что-то не так на сервере — попробуйте позже.';
-    var html = '<p class="empty">' + esc(text) + '</p>';
-    if (status !== 401) {
-      html += '<p><button class="btn" data-retry>Попробовать ещё раз</button></p>';
-    }
-    return html;
-  }
-  function bindLoadRetry(container, retryFn) {
-    var btn = container.querySelector('[data-retry]');
-    if (btn) btn.addEventListener('click', retryFn);
-  }
+  // loadErrorHtml / bindLoadRetry — в load-errors.js (F-01, цикл 2);
+  // app.js использует их как глобалы, загруженные до app.js.
 
   function loadPosts() {
     if (DEMO) {
