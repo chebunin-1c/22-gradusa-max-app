@@ -140,6 +140,7 @@
   var calWeek = 1; // выбранная неделя плана (1–4)
   var WEEK_DAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
   var current = null;
+  var postsScrollY = 0; // Y скролла списка постов — вернуть при выходе из карточки
   var currentConv = null;
   var busy = false; // идёт отправка решения/ответа — повторные нажатия блокируются
 
@@ -153,11 +154,6 @@
   var filtersEl = document.getElementById('filters');
   var demoNote = document.getElementById('demoNote');
   var approveBtn = document.getElementById('approveBtn');
-  var reviseBtn = document.getElementById('reviseBtn');
-  var reviseBox = document.getElementById('reviseBox');
-  var commentInput = document.getElementById('commentInput');
-  var sendReviseBtn = document.getElementById('sendReviseBtn');
-  var cancelReviseBtn = document.getElementById('cancelReviseBtn');
   var imageBtn = document.getElementById('imageBtn');
   var imageBox = document.getElementById('imageBox');
   var imageCommentInput = document.getElementById('imageCommentInput');
@@ -895,8 +891,6 @@
     tabsEl.hidden = false;
     if (createBar) createBar.hidden = false;
     closeSheet('postSheet');
-    reviseBox.hidden = true;
-    commentInput.value = '';
     imageBox.hidden = true;
     imageCommentInput.value = '';
     regenTextBox.hidden = true;
@@ -904,6 +898,12 @@
     scheduleBox.hidden = true;
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderPostsView();
+    // Возврат из карточки/панели создания — туда, где были в списке
+    // (одноразово; переключение вкладок ведёт наверх — см. showTab).
+    if (viewMode === 'list' && postsScrollY > 0) {
+      window.scrollTo(0, postsScrollY);
+      postsScrollY = 0;
+    }
   }
 
   function openPost(no) {
@@ -924,8 +924,6 @@
     if (createBar) createBar.hidden = true;
     filtersEl.hidden = true;
     closeSheet('postSheet');
-    reviseBox.hidden = true;
-    commentInput.value = '';
     imageBox.hidden = true;
     imageCommentInput.value = '';
     regenTextBox.hidden = true;
@@ -947,13 +945,14 @@
     // F-08: «Утвердить» — только Юрий и директор.
     approveBtn.hidden = !canApprovePosts();
     approveBtn.disabled = !hasText;
-    reviseBtn.disabled = !hasText;
     // Перегенерация текста — только для черновиков (ЧЕРНОВИК / НА ПРОВЕРКЕ):
     // утверждённый/запланированный/опубликованный пост молча не менять.
     regenTextBtn.disabled = !hasText ||
       (p.status !== 'ЧЕРНОВИК' && p.status !== 'НА ПРОВЕРКЕ');
     fillScheduleBox(p);
     if (mx && mx.BackButton) mx.BackButton.show();
+    // Запомнить скролл списка — вернуться сюда при выходе из карточки.
+    if (viewMode === 'list') postsScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     window.scrollTo(0, 0);
   }
 
@@ -1229,8 +1228,6 @@
     }
     busy = true;
     approveBtn.disabled = true;
-    reviseBtn.disabled = true;
-    sendReviseBtn.disabled = true;
     var payload = {
       initData: (mx && mx.initData) || '',
       action: action,
@@ -1248,22 +1245,16 @@
       .then(function (res) {
         busy = false;
         approveBtn.disabled = false;
-        reviseBtn.disabled = false;
-        sendReviseBtn.disabled = false;
         if (!res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
         // Worker возвращает новый статус поста — обновляем локально.
         if (res.data.status) current.status = res.data.status;
-        reviseBox.hidden = true;
-        commentInput.value = '';
         renderCounter();
         openPost(current.no); // перерисовать карточку с новым статусом
-        showToast(action === 'approve' ? 'Пост № ' + current.no + ' утверждён' : 'Отправлено на переделку');
+        showToast('Пост № ' + current.no + ' утверждён');
       })
       .catch(function (err) {
         busy = false;
         approveBtn.disabled = false;
-        reviseBtn.disabled = false;
-        sendReviseBtn.disabled = false;
         window.alert('Не отправлено: ' + (err && err.message ? err.message : err));
       });
   }
@@ -1276,26 +1267,9 @@
     }
   }
 
-  function onRevise() {
-    reviseBox.hidden = false;
-    commentInput.focus();
-  }
-
-  function onSendRevise() {
-    var comment = commentInput.value.trim();
-    if (!comment) {
-      window.alert('Напишите, что исправить, — иначе не пойму, что переделывать.');
-      commentInput.focus();
-      return;
-    }
-    sendDecision('revise', comment);
-  }
-
   // Замена картинки: комментарий уходит на /api/regenerate-image, Worker
-  // ставит посту статус «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ». Кнопка «На переделку»
-  // и её поле не трогаются — это отдельный поток.
+  // ставит посту статус «КАРТИНКА НА ПЕРЕГЕНЕРАЦИИ».
   function onImage() {
-    reviseBox.hidden = true;
     imageBox.hidden = false;
     imageCommentInput.focus();
   }
@@ -1357,7 +1331,6 @@
   // переписывает только тело поста; статус не меняется. Кнопка видна только
   // для черновиков (см. openPost) — утверждённый текст молча не меняем.
   function onRegenText() {
-    reviseBox.hidden = true;
     imageBox.hidden = true;
     regenTextBox.hidden = false;
     regenTextCommentInput.focus();
@@ -3034,6 +3007,8 @@
     // v16: чипы «Темы сезона» — свежие при каждом открытии.
     loadSeasonChips();
     if (mx && mx.BackButton) mx.BackButton.show();
+    // Запомнить скролл списка — вернуться сюда при выходе из панели.
+    if (viewMode === 'list') postsScrollY = window.scrollY || document.documentElement.scrollTop || 0;
     window.scrollTo(0, 0);
   }
 
@@ -4001,8 +3976,6 @@
       }
     });
   });
-  reviseBtn.addEventListener('click', onRevise);
-  sendReviseBtn.addEventListener('click', onSendRevise);
   imageBtn.addEventListener('click', onImage);
   sendImageBtn.addEventListener('click', onSendImage);
   regenTextBtn.addEventListener('click', onRegenText);
@@ -4147,10 +4120,6 @@
     draftBox.hidden = true;
     hideFactCheckWarning();
     draftCommentInput.value = '';
-  });
-  cancelReviseBtn.addEventListener('click', function () {
-    reviseBox.hidden = true;
-    commentInput.value = '';
   });
 
   // loadErrorHtml / bindLoadRetry — в load-errors.js (F-01, цикл 2);
