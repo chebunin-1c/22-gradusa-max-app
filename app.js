@@ -1388,6 +1388,7 @@
     closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
+    hideFactCheckWarning();
     draftCommentInput.value = '';
     if (mx && mx.BackButton) mx.BackButton.hide();
     renderMsgHub();
@@ -1515,6 +1516,7 @@
     closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
+    hideFactCheckWarning();
     draftCommentInput.value = '';
     if (mx && mx.BackButton) mx.BackButton.show();
     renderMsgList();
@@ -1600,6 +1602,7 @@
     closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
+    hideFactCheckWarning();
     draftCommentInput.value = '';
     // v15: форма «В банк тем» — закрыта при открытии диалога.
     addTopicBox.hidden = true;
@@ -1703,6 +1706,7 @@
         if (c.unread_count > 0) { unreadTotal = Math.max(0, unreadTotal - c.unread_count); c.unread_count = 0; }
         renderMsgBadge();
         replyInput.value = '';
+        hideFactCheckWarning();
         if (currentConv === c) {
           msgHistory.innerHTML = c.messages.map(function (m) {
             return '<div class="msg-bubble ' + (m.out ? 'out' : 'in') + '">' +
@@ -1741,8 +1745,49 @@
         if (!res.data.ok || !res.data.draft) {
           throw new Error(res.data.error || ('HTTP ' + res.status));
         }
-        return res.data.draft;
+        // factCheck — пост-проверка фактов (этап 6, F-11): {ok, issues} или
+        // отсутствует у старого Worker. Текст черновика не правится.
+        return { draft: res.data.draft, factCheck: res.data.factCheck || null };
       });
+  }
+
+  /* --- Предупреждение факт-чека (F-11): показывается рядом с черновиком,
+     ДО отправки, если в нём есть цена/телефон/адрес, которых нет в
+     проверенных фактах. Отправку не блокирует — решение за менеджером.
+     Элемент создаётся лениво, стили — только токены styles.css
+     (--danger/--border/--surface/--r-md/--s2/--fs-sm), новых цветов нет. */
+  var factCheckWarn = null;
+  function factCheckWarnEl() {
+    if (factCheckWarn) return factCheckWarn;
+    factCheckWarn = document.createElement('div');
+    factCheckWarn.id = 'factCheckWarn';
+    factCheckWarn.hidden = true;
+    factCheckWarn.setAttribute('role', 'alert');
+    factCheckWarn.style.cssText = 'margin-top:var(--s2);border:1px solid var(--border);'
+      + 'border-left:3px solid var(--danger);border-radius:var(--r-md);'
+      + 'background:var(--surface);padding:10px 12px;font-size:var(--fs-sm);';
+    replyInput.parentNode.insertBefore(factCheckWarn, replyInput.nextSibling);
+    return factCheckWarn;
+  }
+  function hideFactCheckWarning() {
+    if (factCheckWarn) factCheckWarn.hidden = true;
+  }
+  function showFactCheckWarning(factCheck) {
+    var el = factCheckWarnEl();
+    if (!factCheck || factCheck.ok !== false
+        || !Array.isArray(factCheck.issues) || !factCheck.issues.length) {
+      el.hidden = true;
+      return;
+    }
+    var labels = { price: 'цена', phone: 'телефон', address: 'адрес' };
+    var items = factCheck.issues.map(function (issue) {
+      var label = labels[issue.type] || issue.type;
+      return '<li>' + esc(label) + ': ' + esc(issue.value) + '</li>';
+    }).join('');
+    el.innerHTML = '<strong>Проверьте: в черновике есть данные, которых нет '
+      + 'в проверенных фактах.</strong>'
+      + '<ul style="margin:6px 0 0;padding-left:18px;">' + items + '</ul>';
+    el.hidden = false;
   }
 
   function onDraftReply() {
@@ -1756,8 +1801,9 @@
     draftReplyBtn.disabled = true;
     setBtnLabel(draftReplyBtn, 'Генерация…');
     requestDraft('', '')
-      .then(function (draft) {
-        replyInput.value = draft;
+      .then(function (res) {
+        replyInput.value = res.draft;
+        showFactCheckWarning(res.factCheck);
         draftBox.hidden = false;
         draftCommentInput.value = '';
         replyInput.focus();
@@ -1790,8 +1836,9 @@
     sendDraftBtn.disabled = true;
     setBtnLabel(sendDraftBtn, 'Генерация…');
     requestDraft(comment, replyInput.value.trim())
-      .then(function (draft) {
-        replyInput.value = draft;
+      .then(function (res) {
+        replyInput.value = res.draft;
+        showFactCheckWarning(res.factCheck);
         draftCommentInput.value = '';
         replyInput.focus();
         showToast('Черновик обновлён — проверьте и отправьте');
@@ -3951,9 +3998,13 @@
   });
   sendReplyBtn.addEventListener('click', onSendReply);
   draftReplyBtn.addEventListener('click', onDraftReply);
+  // F-11: менеджер правит черновик руками — предупреждение о непроверенных
+  // данных относится к старому тексту и прячется при первой правке.
+  replyInput.addEventListener('input', hideFactCheckWarning);
   sendDraftBtn.addEventListener('click', onRegenDraft);
   cancelDraftBtn.addEventListener('click', function () {
     draftBox.hidden = true;
+    hideFactCheckWarning();
     draftCommentInput.value = '';
   });
   cancelReviseBtn.addEventListener('click', function () {
