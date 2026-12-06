@@ -180,6 +180,7 @@
   var msgChannelCard = document.getElementById('msgChannelCard');
   var msgView = 'hub'; // v9: 'hub' | 'vk' | 'vk-detail' | 'channel'
   var msgLoadError = false; // v9: /api/messages не загрузился
+  var msgLoadStatus = 0; // этап 7 (F-05): HTTP-статус последней ошибки /api/messages (0 — сеть)
   var msgDetailView = document.getElementById('msgDetailView');
   var msgDetailCard = document.getElementById('msgDetailCard');
   var msgHistory = document.getElementById('msgHistory');
@@ -1345,7 +1346,7 @@
         if (ch.id === 'vk') {
           if (msgLoadError) {
             statusLine = '<div class="ch-status off">Не удалось загрузить</div>';
-            desc = '<div class="ch-desc">Проверьте бэкенд и откройте вкладку ещё раз.</div>';
+            desc = '<div class="ch-desc">Попробуйте открыть вкладку ещё раз.</div>';
           } else if (!messagesLoaded) {
             statusLine = '<div class="ch-status ok">Подключено</div>';
             desc = '<div class="ch-desc">Загрузка диалогов…</div>';
@@ -1443,6 +1444,11 @@
   function renderMsgList() {
     if (DEMO) {
       msgListView.innerHTML = '<p class="empty">Откройте приложение в MAX — сообщения группы видны только там.</p>';
+      return;
+    }
+    if (msgLoadError) {
+      msgListView.innerHTML = loadErrorHtml(msgLoadStatus, 'сообщения');
+      bindLoadRetry(msgListView, loadMessages);
       return;
     }
     if (!conversations.length) {
@@ -3955,6 +3961,29 @@
     commentInput.value = '';
   });
 
+  // Этап 7 (F-05): ошибки загрузки различают причину, а не один общий текст.
+  // 401 — истёк initData (повтор не поможет, надо открыть приложение заново);
+  // 404 — на сервере нет данных; остальное (502/сеть) — проблема на сервере,
+  // поможет повтор. Тексты — короткие, без технического жаргона.
+  // what: 'посты' | 'сообщения'. Кнопка retry — только когда повтор имеет смысл.
+  function loadErrorHtml(status, what) {
+    var text;
+    if (status === 401) text = 'Сеанс закончился — закройте и откройте приложение заново.';
+    else if (status === 404) text = (what === 'посты'
+      ? 'Посты ещё не загружены — обратитесь к Юрию.'
+      : 'Сообщения недоступны — обратитесь к Юрию.');
+    else text = 'Что-то не так на сервере — попробуйте позже.';
+    var html = '<p class="empty">' + esc(text) + '</p>';
+    if (status !== 401) {
+      html += '<p><button class="btn" data-retry>Попробовать ещё раз</button></p>';
+    }
+    return html;
+  }
+  function bindLoadRetry(container, retryFn) {
+    var btn = container.querySelector('[data-retry]');
+    if (btn) btn.addEventListener('click', retryFn);
+  }
+
   function loadPosts() {
     if (DEMO) {
       // В демо-режиме нет initData — Worker данные не отдаст. Статичного
@@ -3967,15 +3996,20 @@
       cache: 'no-store',
       headers: initDataHeaders()
     })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (r) {
+        if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+        return r.json();
+      })
       .then(function (data) {
         posts = data.posts || [];
         postsGeneratedAt = data.generated_at || '';
         renderCounter();
         if (tab === 'posts') renderPostsView();
       })
-      .catch(function () {
-        listView.innerHTML = '<p class="empty">Не удалось загрузить посты. Проверьте бэкенд и откройте приложение ещё раз.</p>';
+      .catch(function (err) {
+        var status = err && err.status ? err.status : 0;
+        listView.innerHTML = loadErrorHtml(status, 'посты');
+        bindLoadRetry(listView, loadPosts);
       });
   }
 
@@ -3997,28 +4031,35 @@
       cache: 'no-store',
       headers: initDataHeaders()
     })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (r) {
+        if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+        return r.json();
+      })
       .then(function (data) {
         conversations = data.conversations || [];
         unreadTotal = data.unread_total || 0;
         messagesLoaded = true;
         msgLoadError = false;
+        msgLoadStatus = 0;
         renderMsgBadge();
         if (tab === 'messages') {
           if (msgView === 'hub') renderMsgHub();
           else if (msgView === 'vk') renderMsgList();
         }
       })
-      .catch(function () {
+      .catch(function (err) {
+        var status = err && err.status ? err.status : 0;
         conversations = [];
         unreadTotal = 0;
         messagesLoaded = false;
         msgLoadError = true;
+        msgLoadStatus = status;
         renderMsgBadge();
         if (tab === 'messages') {
           if (msgView === 'hub') renderMsgHub();
           else if (msgView === 'vk') {
-            msgListView.innerHTML = '<p class="empty">Не удалось загрузить сообщения. Проверьте бэкенд и откройте вкладку ещё раз.</p>';
+            msgListView.innerHTML = loadErrorHtml(status, 'сообщения');
+            bindLoadRetry(msgListView, loadMessages);
           }
         }
       });
