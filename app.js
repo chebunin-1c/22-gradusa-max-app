@@ -1311,13 +1311,15 @@
   // Триаж входящих (п.3 плана max-bot-features-7, 2026-12-05).
   // Категория — с Worker (поле category диалога); confidence < 0.6 —
   // бейдж приглушённо («возможно, жалоба»). Диалоги без категории —
-  // без бейджа.
+  // без бейджа. v3: «возможно, прочее» не несёт информации — такой
+  // бейдж не показываем вообще.
   var TRIAGE_LABELS = { complaint: 'Жалоба', question: 'Вопрос',
     order: 'Заказ', other: 'Прочее' };
 
   function triageBadge(c) {
     if (!c || !c.category || !TRIAGE_LABELS[c.category]) return '';
     var low = typeof c.triage_confidence === 'number' && c.triage_confidence < 0.6;
+    if (low && c.category === 'other') return '';
     var label = low
       ? 'возможно, ' + TRIAGE_LABELS[c.category].toLowerCase()
       : TRIAGE_LABELS[c.category];
@@ -2606,6 +2608,10 @@
 
   function showTab(name) {
     tab = name;
+    // v3: кнопка «← Каналы сообщений» живёт вне видов вкладок (index.html)
+    // и при переключении вкладок оставалась видимой на Отзывах/Банке тем.
+    // Прячем здесь; список диалогов (showMsgList) покажет её сам.
+    msgHubBackBtn.hidden = true;
     // v9: из детального вида поста вкладки скрыты — при переключении
     // вкладок шапка возвращается (напрямую сюда не попасть, но на всякий случай).
     if (appHeader) appHeader.hidden = false;

@@ -94,25 +94,19 @@ body {
 }
 
 /* Ряды чипов (фильтры постов, триаж, разделы Радара, календарь) —
-   v2: одна строка с горизонтальным скроллом, а не перенос на 2–3 строки.
-   Так фильтры не рвут ритм экрана и не толкают контент вниз; скроллбар
-   скрыт, скролл — нативный тач-скролл. Чипы конструктора
-   (.ctor-topic-chips) — исключение: там длинные тексты вопросов,
-   они переносятся. */
+   v3: перенос на вторую строку вместо горизонтального скролла.
+   Скриншоты Юрия 2026-12-06: обрезанный наполовину чип («Использованные (...»,
+   «Отклонённые (0») читается как сломанная вёрстка, а не как скролл.
+   Перенос — стандартный паттерн фильтров; ряды, которые влезают,
+   остаются в одну строку. Чипы конструктора (.ctor-topic-chips) —
+   тоже перенос. */
 .filters, .msg-filters, .radar-chips, .cal-mode, .cal-weeks {
   display: flex;
   gap: var(--s2);
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
+  flex-wrap: wrap;
   min-width: 0;
   margin: var(--s3) 0;
-  padding-bottom: 2px;
 }
-.filters::-webkit-scrollbar, .msg-filters::-webkit-scrollbar,
-.radar-chips::-webkit-scrollbar, .cal-mode::-webkit-scrollbar,
-.cal-weeks::-webkit-scrollbar { display: none; }
 
 .chip {
   border: 1px solid var(--border);
@@ -372,7 +366,12 @@ input[type="search"], select, textarea {
    (~61px на 360px), «Диалоги» влезает с запасом. Бейдж непрочитанных —
    абсолютным позиционированием в правом верхнем углу вкладки,
    а не инлайн после подписи (иначе раздвигает сегмент). */
-.tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 14px 0 0; }
+/* v3: таб-бар липкий — при скролле диалога не уезжает и не обрезается
+   наполовину (скриншот Юрия 2026-12-06: вкладки срезаны сверху).
+   Фон непрозрачный, иначе сквозь бар просвечивает скроллящийся контент;
+   отрицательные боковые отступы — на ширину padding #app (14px), чтобы
+   фон закрывал бар от края до края экрана. */
+.tabs { position: sticky; top: 0; z-index: 30; background: var(--bg); display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 0 -14px; padding: 10px 14px 6px; }
 .tab {
   position: relative;
   display: flex;
