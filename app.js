@@ -1524,6 +1524,20 @@
       (low ? ' triage-low' : '') + '">' + esc(label) + '</span>';
   }
 
+  // Раздел диалога в списке (взаимоисключающее): в рабочие разделы
+  // попадают только уверенные классификации (confidence >= 0.6);
+  // всё неясное — в «Не распределены»: нет категории, 'other' при
+  // любой уверенности, низкая уверенность («возможно, жалоба/вопрос»).
+  // Бейдж triageBadge при этом не меняется — «возможно, …» остаётся
+  // подсказкой на самой карточке.
+  function triageSection(c) {
+    if (!c || !c.category) return 'unassigned';
+    if (c.category === 'other') return 'unassigned';
+    var conf = typeof c.triage_confidence === 'number' ? c.triage_confidence : 0;
+    if (conf < 0.6) return 'unassigned';
+    return c.category; // 'complaint' | 'question' | 'order'
+  }
+
   function renderMsgList() {
     if (DEMO) {
       msgListView.innerHTML = '<p class="empty">Откройте приложение в MAX — сообщения группы видны только там.</p>';
@@ -1544,9 +1558,11 @@
       '<button data-triage-filter="complaint" class="chip' + (triageFilter === 'complaint' ? ' active' : '') + '">Жалобы</button>' +
       '<button data-triage-filter="question" class="chip' + (triageFilter === 'question' ? ' active' : '') + '">Вопросы</button>' +
       '<button data-triage-filter="order" class="chip' + (triageFilter === 'order' ? ' active' : '') + '">Заказы</button>' +
+      '<button data-triage-filter="unassigned" class="chip' + (triageFilter === 'unassigned' ? ' active' : '') + '">Не распределены</button>' +
       '</nav>';
     var shown = conversations.filter(function (c) {
-      return triageFilter === 'all' || c.category === triageFilter;
+      if (triageFilter === 'all') return true;
+      return triageSection(c) === triageFilter;
     });
     var head = '<p class="msg-counter">' +
       (unreadTotal > 0 ? 'Непрочитанных: ' + unreadTotal + ' • ' : '') +
