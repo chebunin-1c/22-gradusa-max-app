@@ -509,8 +509,12 @@ input[type="search"], select, textarea {
    наполовину (скриншот Юрия 2026-12-06: вкладки срезаны сверху).
    Фон непрозрачный, иначе сквозь бар просвечивает скроллящийся контент;
    отрицательные боковые отступы — на ширину padding #app (14px), чтобы
-   фон закрывал бар от края до края экрана. */
-.tabs { position: sticky; top: 0; z-index: 30; background: var(--bg); display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 0 -14px; padding: 10px 14px 6px; }
+   фон закрывал бар от края до края экрана.
+   v25: колонки — по числу ВИДИМЫХ вкладок (grid-auto-flow: column +
+   grid-auto-columns: 1fr), а не жёсткие repeat(5, 1fr): при скрытых
+   Радаре/Банке тем/Отзывах две вкладки тянутся на всю ширину без пустот,
+   при возврате пяти вкладок бар выглядит как раньше. */
+.tabs { position: sticky; top: 0; z-index: 30; background: var(--bg); display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin: 0 -14px; padding: 10px 14px 6px; }
 .tab {
   position: relative;
   display: flex;

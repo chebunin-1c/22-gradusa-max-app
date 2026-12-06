@@ -102,7 +102,14 @@
    В MAX НЕТ sendData, expand(), showConfirm/showAlert, themeParams,
    MainButton — вместо них window.confirm / window.alert и свои CSS-цвета.
    Вне MAX — демо-режим (кнопки ничего не отправляют, данные не грузятся:
-   Worker требует initData). */
+   Worker требует initData).
+   v25 (2026-12-06, Юрий: «скроем лишний функционал — темы/отзывы/радар»):
+   Радар, Банк тем и Отзывы ВРЕМЕННО скрыты: флаг HIDDEN_SECTIONS прячет
+   их кнопки в таб-баре и пункты «В банк тем» / «В отзывы» в sheet диалога,
+   showTab() на скрытый раздел ведёт на Посты. Разметка, обработчики,
+   вызовы API и данные НЕ удалены; возврат — убрать имя из множества.
+   Конструктор не тронут: его чипы «Из вопросов клиентов» читают банк тем
+   как источник данных для создания постов. */
 (function () {
   'use strict';
 
@@ -122,6 +129,10 @@
   var triageFilter = 'all'; // п.3: фильтр списка диалогов по категории триажа
   var filter = 'all';
   var tab = 'posts';
+  // v25: временно скрытые разделы (Юрий, 2026-12-06: «скроем лишний
+  // функционал — темы/отзывы/радар»). Скрыть, НЕ удалить: виды, обработчики,
+  // вызовы API и данные остаются; возврат — убрать имя из этого множества.
+  var HIDDEN_SECTIONS = new Set(['radar', 'topics', 'reviews']);
   // v12: вид вкладки Посты — 'list' | 'calendar'; режим календаря —
   // 'plan' (недели плана 1–4) | 'dates' (текущая календарная неделя).
   var viewMode = 'list';
@@ -2726,7 +2737,21 @@
     }
   });
 
+  // v25: временно скрытые разделы — прячем их кнопки в таб-баре и пункты
+  // «В банк тем» / «В отзывы» в sheet диалога. Сами виды, обработчики
+  // и вызовы API не тронуты; showTab() на скрытый раздел ведёт на Посты.
+  function applyHiddenSections() {
+    Array.prototype.forEach.call(tabsEl.querySelectorAll('.tab'), function (b) {
+      if (HIDDEN_SECTIONS.has(b.getAttribute('data-tab'))) b.hidden = true;
+    });
+    if (addTopicBtn) addTopicBtn.hidden = HIDDEN_SECTIONS.has('topics');
+    if (addReviewBtn) addReviewBtn.hidden = HIDDEN_SECTIONS.has('reviews');
+  }
+
   function showTab(name) {
+    // v25: скрытый раздел недоступен (кнопки спрятаны, но showTab могут
+    // вызвать start_param / ?tab= / старый код) — fallback на Посты.
+    if (HIDDEN_SECTIONS.has(name)) name = 'posts';
     tab = name;
     // v3: кнопка «← Каналы сообщений» живёт вне видов вкладок (index.html)
     // и при переключении вкладок оставалась видимой на Отзывах/Банке тем.
@@ -4000,6 +4025,7 @@
   }
 
   initMax();
+  applyHiddenSections(); // v25: скрыть Радар / Банк тем / Отзывы до вызова showTab
   try {
     // Стартовая вкладка: start_param бота MAX (initDataUnsafe.start_param)
     // или ?tab=messages в URL (отладка в браузере).
