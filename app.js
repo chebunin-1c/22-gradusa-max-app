@@ -620,6 +620,13 @@
     } catch (e) { return false; }
   }
 
+  // Цикл 2, F-08 (решение Юрия 2026-12-06): посты утверждает и выкладывает
+  // не только Юрий, но и директор. Только для показа кнопок в клиенте;
+  // сервер проверяет сам (403).
+  function canApprovePosts() {
+    return isYuri() || isDirector();
+  }
+
   function initMax() {
     if (DEMO) {
       demoNote.hidden = false;
@@ -937,6 +944,8 @@
       '<h2>' + esc(p.title) + '</h2>' + badge(p.status) + extraBadges(p) + img + text;
 
     var hasText = !!p.text;
+    // F-08: «Утвердить» — только Юрий и директор.
+    approveBtn.hidden = !canApprovePosts();
     approveBtn.disabled = !hasText;
     reviseBtn.disabled = !hasText;
     // Перегенерация текста — только для черновиков (ЧЕРНОВИК / НА ПРОВЕРКЕ):
@@ -964,7 +973,12 @@
   function fillScheduleBox(p) {
     var show = (p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН');
     scheduleBox.hidden = !show;
-    if (!show) return;
+    if (!show) {
+      // Кнопка лежит внутри скрытого блока, но её hidden тоже должен
+      // быть честным (раньше при !show её вообще не трогали).
+      publishNowBtn.hidden = true;
+      return;
+    }
     var def = defaultSchedule();
     var dateVal = def.date;
     var timeVal = def.time;
@@ -986,7 +1000,8 @@
     // /api/schedule; поллер перезаписывает дату/время — дублей нет).
     rescheduleBtn.hidden = (p.status !== 'ЗАПЛАНИРОВАН');
     unscheduleBtn.hidden = (p.status !== 'ЗАПЛАНИРОВАН');
-    publishNowBtn.hidden = !(p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН');
+    // F-08: «Выложить сейчас» — только Юрий и директор.
+    publishNowBtn.hidden = !(p.status === 'УТВЕРЖДЁН' || p.status === 'ЗАПЛАНИРОВАН') || !canApprovePosts();
   }
 
   function selectedNetworks(vkBox, igBox) {
