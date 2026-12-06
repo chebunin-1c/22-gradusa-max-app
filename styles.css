@@ -344,7 +344,13 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
 .sheet-handle { width: 36px; height: 4px; border-radius: 2px; background: var(--border); margin: 4px auto 8px; }
-.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+/* Полировка выравнивания (та же жалоба Юрия 2026-12-06 11:00):
+   нижний отступ 12px у .sheet-title делал её margin-бокс выше кнопки
+   закрытия (36px), и при align-items: center ✕ садился на ~4px ниже
+   оптического центра заголовка. Отступ перенесён на шапку — зазор
+   до действий сохранён, а иконка центрируется по самому тексту. */
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-bottom: 12px; }
+.sheet-head .sheet-title { margin: 0; }
 .sheet-title { font-size: var(--fs-sheet-title); font-weight: 700; margin: 4px 0 12px; }
 .sheet-actions { display: flex; flex-direction: column; gap: var(--s2); }
 .sheet-action { width: 100%; justify-content: flex-start; }
@@ -634,6 +640,15 @@ input[type="search"], select, textarea {
    Было: стена из 4 кнопок 2×2 + «Отправить» (5 кнопок в столбик). */
 .reply-tools { display: flex; gap: var(--s2); margin-top: var(--s2); align-items: stretch; }
 .reply-tools .btn { flex: 1; min-width: 0; width: auto; min-height: var(--tap); font-size: 14px; margin-top: 0; }
+/* Полировка выравнивания (жалоба Юрия 2026-12-06 11:00, скриншот диалога):
+   икон-кнопка [•••] была фиксированные 36px рядом с кнопкой 44px —
+   align-items: stretch её не растягивал, т.к. height задана явно, и она
+   выглядела «не по высоте». Теперь: высота — как у соседней кнопки
+   (height auto + stretch, min-height var(--tap)), квадрат 44×44,
+   бордер убран — как у соседней ghost-кнопки (та же поверхность
+   var(--surface), тот же радиус var(--r-md)). Глобальный .icon-btn
+   не тронут: 36px нужен в других местах (шевроны, закрытие sheet). */
+.reply-tools .icon-btn { height: auto; min-height: var(--tap); width: var(--tap); border: none; }
 
 /* Тост — подтверждение отправки внутри приложения (в MAX нет сообщения
    бота в чат после действия). */
