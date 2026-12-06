@@ -284,6 +284,80 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  // UX-overhaul: инлайн-SVG иконки (stroke, currentColor) — единый набор
+  // для chrome приложения. Эмодзи остаются только в контенте/данных
+  // (тексты постов, сообщения клиентов), не в интерфейсе.
+  var ICON_PATHS = {
+    posts: '<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>',
+    dialogs: '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+    radar: '<circle cx="12" cy="12" r="2"/><path d="M4.93 19.07a10 10 0 0 1 0-14.14"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    topics: '<path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/>',
+    reviews: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    undo: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+    refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+    sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>',
+    search: '<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+    dots: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>',
+    'chevron-down': '<polyline points="6 9 12 15 18 9"/>',
+    'chevron-left': '<polyline points="15 18 9 12 15 6"/>',
+    'chevron-right': '<polyline points="9 18 15 12 9 6"/>',
+    x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'
+  };
+
+  function icon(name) {
+    var inner = ICON_PATHS[name] || '';
+    return '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+  }
+
+  // Кнопки с иконкой меняют подпись через <span class="btn-label">,
+  // чтобы textContent не стирал SVG (см. onDraftReply, onCtorCreate).
+  function setBtnLabel(btn, text) {
+    if (!btn) return;
+    var label = btn.querySelector('.btn-label');
+    if (label) label.textContent = text;
+    else btn.textContent = text;
+  }
+
+  // Haptics (SDK подтверждено: mx.HapticFeedback есть в MAX) —
+  // best-effort, под guard: в демо и без HapticFeedback — просто ничего.
+  function hapticSelection() {
+    try {
+      if (mx && mx.HapticFeedback && mx.HapticFeedback.selectionChanged) {
+        mx.HapticFeedback.selectionChanged();
+      }
+    } catch (e) { /* без тактильной отдачи — поведение не меняется */ }
+  }
+
+  function hapticImpact() {
+    try {
+      if (mx && mx.HapticFeedback && mx.HapticFeedback.impactOccurred) {
+        mx.HapticFeedback.impactOccurred('light');
+      }
+    } catch (e) { /* без тактильной отдачи — поведение не меняется */ }
+  }
+
+  // Bottom sheet (.sheet): открытие/закрытие; закрытие — также по
+  // backdrop, кнопке [data-sheet-close] и после выбора действия
+  // (делегированный слушатель внизу файла).
+  function openSheet(id) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = false;
+  }
+
+  function closeSheet(id) {
+    var el = document.getElementById(id);
+    if (el) el.hidden = true;
+  }
+
+  // Пустое состояние с объяснением, откуда берётся контент, и действием.
+  function emptyStateHtml(title, text, actionHtml) {
+    return '<div class="empty-state"><div class="empty-state-title">' + esc(title) + '</div>' +
+      '<p>' + esc(text) + '</p>' + (actionHtml || '') + '</div>';
+  }
+
   // Чистый текст для ВК: стена ВК не рендерит Markdown, поэтому маркеры
   // снимаем, а не прячем в теги <strong>/<em>. Зеркало extract_body из
   // tools/vk-publish.py (тот же порядок, тот же эффект): убрать все "**"
@@ -540,6 +614,10 @@
   }
 
   function renderCounter() {
+    // UX-overhaul: счётчик постов — только на вкладке Посты; на Диалогах,
+    // Радаре, Банке тем и Отзывах это шум.
+    counterEl.hidden = (tab !== 'posts');
+    if (tab !== 'posts') return;
     var pending = posts.filter(function (p) { return groupOf(p.status) === 'pending'; }).length;
     var draft = posts.filter(function (p) { return groupOf(p.status) === 'draft'; }).length;
     var approved = posts.filter(function (p) { return groupOf(p.status) === 'approved'; }).length;
@@ -693,22 +771,27 @@
       '</div>';
   }
 
-  function calModeChips() {
-    return '<div class="cal-mode">' +
-      '<button data-cal-mode="plan" class="chip' + (calMode === 'plan' ? ' active' : '') + '">Недели плана</button>' +
-      '<button data-cal-mode="dates" class="chip' + (calMode === 'dates' ? ' active' : '') + '">По датам</button>' +
+  // UX-overhaul: режим календаря — сегмент-контрол [Недели плана|По датам]
+  // вместо двух чипов (было calModeChips).
+  function calModeSegment() {
+    return '<div class="segmented" role="tablist" aria-label="Режим календаря">' +
+      '<button data-cal-mode="plan" class="segmented-btn' + (calMode === 'plan' ? ' active' : '') + '">Недели плана</button>' +
+      '<button data-cal-mode="dates" class="segmented-btn' + (calMode === 'dates' ? ' active' : '') + '">По датам</button>' +
       '</div>';
   }
+
+  // Понедельник показываемой недели в режиме «По датам» (null — текущая
+  // неделя); сдвигается навигацией ‹ › через mondayOfWeek/addDays.
+  var dateWeekStart = null;
 
   function renderPlanCalendar() {
     var grouped = groupPostsByWeek(posts);
     var week = grouped.weeks[calWeek] || grouped.weeks[1];
-    var weekChips = '<div class="cal-weeks">';
+    var weekOptions = '';
     for (var w = 1; w <= 4; w++) {
-      weekChips += '<button data-cal-week="' + w + '" class="chip' +
-        (calWeek === w ? ' active' : '') + '">Неделя ' + w + '</button>';
+      weekOptions += '<option value="' + w + '"' +
+        (calWeek === w ? ' selected' : '') + '>Неделя ' + w + '</option>';
     }
-    weekChips += '</div>';
     var cells = WEEK_DAYS.map(function (day) {
       var p = week[day];
       return '<div class="cal-day"><div class="cal-day-name">' + day + '</div>' +
@@ -720,13 +803,16 @@
       unassigned = '<div class="cal-section-title">Без дня</div>' +
         grouped.unassigned.map(calRowHtml).join('');
     }
-    calendarView.innerHTML = calModeChips() + weekChips +
+    calendarView.innerHTML = '<div class="cal-controls">' + calModeSegment() +
+      '<select id="calWeekSelect" class="select" aria-label="Неделя плана">' +
+      weekOptions + '</select></div>' +
       '<div class="cal-title">Неделя ' + calWeek + ' плана</div>' +
       '<div class="cal-grid">' + cells + '</div>' + unassigned;
   }
 
   function renderDateCalendar() {
-    var grouped = groupPostsByDate(posts);
+    var weekStart = dateWeekStart || mondayOfWeek(new Date());
+    var grouped = groupPostsByDate(posts, weekStart);
     var cells = grouped.days.map(function (day) {
       var inner = day.posts.length
         ? day.posts.map(calPostHtml).join('')
@@ -744,8 +830,12 @@
       other = '<div class="cal-section-title">Вне этой недели</div>' +
         grouped.otherWeek.map(calRowHtml).join('');
     }
-    calendarView.innerHTML = calModeChips() +
+    calendarView.innerHTML = '<div class="cal-controls">' + calModeSegment() + '</div>' +
+      '<div class="week-nav">' +
+      '<button class="icon-btn" type="button" data-date-week="prev" aria-label="Предыдущая неделя">' + icon('chevron-left') + '</button>' +
       '<div class="cal-title">' + esc(fmtWeekRange(grouped.weekStart)) + '</div>' +
+      '<button class="icon-btn" type="button" data-date-week="next" aria-label="Следующая неделя">' + icon('chevron-right') + '</button>' +
+      '</div>' +
       '<div class="cal-grid">' + cells + '</div>' + undated + other;
   }
 
@@ -777,6 +867,7 @@
     if (appHeader) appHeader.hidden = false;
     tabsEl.hidden = false;
     if (createBar) createBar.hidden = false;
+    closeSheet('postSheet');
     reviseBox.hidden = true;
     commentInput.value = '';
     imageBox.hidden = true;
@@ -805,6 +896,7 @@
     tabsEl.hidden = true;
     if (createBar) createBar.hidden = true;
     filtersEl.hidden = true;
+    closeSheet('postSheet');
     reviseBox.hidden = true;
     commentInput.value = '';
     imageBox.hidden = true;
@@ -932,6 +1024,7 @@
     }
     busy = true;
     scheduleBtn.disabled = true;
+    hapticImpact();
     postToWorker('/api/schedule', {
       post: current.no, file: current.file || '',
       publish_at: publishAt, networks: networks
@@ -988,6 +1081,7 @@
     }
     busy = true;
     publishNowBtn.disabled = true;
+    hapticImpact();
     postToWorker('/api/publish-now', { post: current.no, file: current.file || '' })
       .then(function () {
         current.status = 'УТВЕРЖДЁН';
@@ -1056,6 +1150,7 @@
   function onApprove() {
     if (!current) return;
     if (window.confirm('Утвердить пост № ' + current.no + ' «' + current.title + '»?')) {
+      hapticImpact();
       sendDecision('approve', '');
     }
   }
@@ -1275,6 +1370,10 @@
     msgChannelView.hidden = true;
     msgHubView.hidden = false;
     msgHubBackBtn.hidden = true;
+    // UX-overhaul: возврат из детального вида — шапка и таб-бар снова видны.
+    if (appHeader) appHeader.hidden = false;
+    tabsEl.hidden = false;
+    closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
     draftCommentInput.value = '';
@@ -1292,6 +1391,9 @@
     msgDetailView.hidden = true;
     msgHubBackBtn.hidden = true;
     msgChannelView.hidden = false;
+    // UX-overhaul: детальный вид канала — на весь экран, как пост и диалог.
+    if (appHeader) appHeader.hidden = true;
+    tabsEl.hidden = true;
     msgChannelCard.innerHTML =
       '<span class="ch-icon">' + channelIcon(ch.id) + '</span>' +
       '<h2>' + esc(ch.name) + '</h2>' +
@@ -1333,7 +1435,8 @@
       return;
     }
     if (!conversations.length) {
-      msgListView.innerHTML = '<p class="empty">Сообщений в группу пока нет.</p>';
+      msgListView.innerHTML = emptyStateHtml('Сообщений в группу пока нет',
+        'Сообщения клиентов из группы ВКонтакте появятся здесь. Ответить можно прямо из диалога — сообщение уйдёт в ВК от имени группы.');
       return;
     }
     var chips = '<nav class="filters msg-filters">' +
@@ -1351,7 +1454,8 @@
       (shown.length !== conversations.length ? ' • показано: ' + shown.length : '') + '</p>';
     if (!shown.length) {
       msgListView.innerHTML = chips + head +
-        '<p class="empty">По этому фильтру диалогов нет.</p>';
+        emptyStateHtml('По этому фильтру диалогов нет',
+          'Попробуйте другой фильтр — диалоги никуда не делись, просто ни один не подходит под выбранную категорию.');
     } else {
       msgListView.innerHTML = chips + head + shown.map(function (c) {
         var unread = c.unread_count > 0
@@ -1388,6 +1492,10 @@
     msgHubView.hidden = true;
     msgListView.hidden = false;
     msgHubBackBtn.hidden = false;
+    // UX-overhaul: возврат из диалога — шапка и таб-бар снова видны.
+    if (appHeader) appHeader.hidden = false;
+    tabsEl.hidden = false;
+    closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
     draftCommentInput.value = '';
@@ -1468,6 +1576,11 @@
     msgChannelView.hidden = true;
     msgHubBackBtn.hidden = true;
     msgDetailView.hidden = false;
+    // UX-overhaul: диалог — на весь экран, как карточка поста:
+    // шапка и таб-бар прячутся (паттерн openPost), возврат показывает обратно.
+    if (appHeader) appHeader.hidden = true;
+    tabsEl.hidden = true;
+    closeSheet('msgSheet');
     replyInput.value = '';
     draftBox.hidden = true;
     draftCommentInput.value = '';
@@ -1545,6 +1658,7 @@
     }
     busy = true;
     sendReplyBtn.disabled = true;
+    hapticImpact();
     fetch(BACKEND_URL + '/api/reply', {
       method: 'POST',
       cache: 'no-store',
@@ -1623,7 +1737,7 @@
     }
     draftBusy = true;
     draftReplyBtn.disabled = true;
-    draftReplyBtn.textContent = 'Генерация…';
+    setBtnLabel(draftReplyBtn, 'Генерация…');
     requestDraft('', '')
       .then(function (draft) {
         replyInput.value = draft;
@@ -1638,7 +1752,7 @@
       .then(function () {
         draftBusy = false;
         draftReplyBtn.disabled = false;
-        draftReplyBtn.textContent = '✨ Сгенерировать ответ';
+        setBtnLabel(draftReplyBtn, 'Сгенерировать ответ');
       });
   }
 
@@ -1657,7 +1771,7 @@
     }
     draftBusy = true;
     sendDraftBtn.disabled = true;
-    sendDraftBtn.textContent = 'Генерация…';
+    setBtnLabel(sendDraftBtn, 'Генерация…');
     requestDraft(comment, replyInput.value.trim())
       .then(function (draft) {
         replyInput.value = draft;
@@ -1671,7 +1785,7 @@
       .then(function () {
         draftBusy = false;
         sendDraftBtn.disabled = false;
-        sendDraftBtn.textContent = '↻ Перегенерировать';
+        setBtnLabel(sendDraftBtn, 'Перегенерировать');
       });
   }
 
@@ -1846,11 +1960,13 @@
 
   function renderRadar() {
     if (radarDetail) { renderRadarDetail(); return; }
-    var chips = radarSectionsList().map(function (s) {
-      return '<button data-radar-section="' + s.id + '" class="chip' +
-        (s.id === radarSection ? ' active' : '') + '">' + esc(s.name) + '</button>';
+    // UX-overhaul: разделы — компактный <select> вместо 7–9 чипов.
+    var options = radarSectionsList().map(function (s) {
+      return '<option value="' + s.id + '"' +
+        (s.id === radarSection ? ' selected' : '') + '>' + esc(s.name) + '</option>';
     }).join('');
-    radarView.innerHTML = '<div class="radar-chips">' + chips + '</div>' +
+    radarView.innerHTML = '<select id="radarSectionSelect" class="select" aria-label="Раздел Радара">' +
+      options + '</select>' +
       '<div id="radarContent">' + loadingHtml('Загрузка Радара…') + '</div>';
     loadRadarSection(radarSection);
   }
@@ -2267,7 +2383,7 @@
       '</div></div>' +
       '<div class="radar-note">Подробный отчёт — только по закрытой авторизованной ссылке. Публичных файлов с внутренними данными Радар не делает.</div>';
     if (radarIsDirector) {
-      html += '<div class="radar-actions"><button class="btn btn-ghost" data-radar-action="recompute">↻ Пересчитать сигналы</button></div>' +
+      html += '<div class="radar-actions"><button class="btn btn-ghost" data-radar-action="recompute">' + icon('refresh') + ' Пересчитать сигналы</button></div>' +
         '<div class="radar-note">Пересчёт — только из уже загруженных данных (снимок 1С + наблюдения). Снимок не перезаписывается, повтор — без новых сигналов.</div>';
     }
     content.innerHTML = html;
@@ -2566,11 +2682,6 @@
   function onRadarClick(e) {
     var t = e.target;
     if (!t || !t.closest) return;
-    var sectionBtn = t.closest('[data-radar-section]');
-    if (sectionBtn) {
-      switchRadarSection(sectionBtn.getAttribute('data-radar-section'));
-      return;
-    }
     var itemsTabBtn = t.closest('[data-radar-items-tab]');
     if (itemsTabBtn) {
       radarItemsTab = itemsTabBtn.getAttribute('data-radar-items-tab');
@@ -2605,6 +2716,15 @@
   }
 
   radarView.addEventListener('click', onRadarClick);
+
+  // UX-overhaul: переключение раздела Радара — по change селекта.
+  radarView.addEventListener('change', function (e) {
+    var sel = e.target && e.target.closest ? e.target.closest('#radarSectionSelect') : null;
+    if (sel) {
+      hapticSelection();
+      switchRadarSection(sel.value);
+    }
+  });
 
   function showTab(name) {
     tab = name;
@@ -2703,6 +2823,8 @@
       reviewsView.hidden = true;
       showList();
     }
+    // UX-overhaul: счётчик постов — только на вкладке Посты.
+    renderCounter();
     window.scrollTo(0, 0);
   }
 
@@ -2816,7 +2938,8 @@
     }
     ctorBusy = true;
     ctorCreateBtn.disabled = true;
-    ctorCreateBtn.textContent = 'Отправка…';
+    hapticImpact();
+    setBtnLabel(ctorCreateBtn, 'Отправка…');
     // v15: привязка к теме банка (п.5) — finish-create пометит её used.
     // v17: привязка к отзыву (п.6) — finish-create пометит его used.
     var ctorPayload = { topic: topic, networks: networks, refs: ctorRefs };
@@ -2850,7 +2973,7 @@
       .then(function () {
         ctorBusy = false;
         ctorCreateBtn.disabled = false;
-        ctorCreateBtn.textContent = 'Создать черновик';
+        setBtnLabel(ctorCreateBtn, 'Создать черновик');
       });
   }
 
@@ -2930,7 +3053,9 @@
           ? ' <button class="btn btn-ghost" data-topic-reject="' + esc(t.id) + '">Отклонить</button>' : '') +
         '</div>' +
         '</div></article>';
-    }).join('') : '<p class="empty">В этой группе тем пока нет.</p>';
+    }).join('') : emptyStateHtml('В этой группе тем пока нет',
+      'Темы добавляются из диалогов: менеджер отмечает вопрос клиента кнопкой «В банк тем», а Юрий отклоняет неподходящие.',
+      '<button class="btn btn-ghost" data-goto-messages>' + icon('dialogs') + ' Открыть диалоги</button>');
     topicsView.innerHTML = '<div class="filters">' + chips + '</div>' + list;
   }
 
@@ -2954,7 +3079,7 @@
     ctorTopic.value = text;
     ctorTopicCount.textContent = String(text.length);
     if (ctorTopicSourceLabel) ctorTopicSourceLabel.textContent =
-      '💡 Тема из банка тем — после создания черновика она будет помечена использованной.';
+      'Тема из банка тем — после создания черновика она будет помечена использованной.';
     ctorTopicSource.hidden = false;
   }
 
@@ -2968,7 +3093,7 @@
     ctorTopic.value = text;
     ctorTopicCount.textContent = String(text.length);
     if (ctorTopicSourceLabel) ctorTopicSourceLabel.textContent =
-      '⭐ Отзыв — после создания черновика он будет помечен использованным.';
+      'Отзыв — после создания черновика он будет помечен использованным.';
     ctorTopicSource.hidden = false;
   }
 
@@ -3247,8 +3372,10 @@
       return '<button data-reviews-filter="' + f[0] + '" class="chip' +
         (reviewsFilter === f[0] ? ' active' : '') + '">' + f[1] + ' (' + counts[f[0]] + ')</button>';
     }).join('');
-    // Форма добавления: текст — дословно, без приукрашивания.
-    var form = '<div class="revise-box">' +
+    // UX-overhaul: форма добавления — за кнопкой (панель скрыта по
+    // умолчанию); порядок: кнопка → фильтры → список.
+    var form = '<div class="toolbar"><button class="btn btn-approve" data-review-add-toggle>' + icon('plus') + ' Добавить отзыв</button></div>' +
+      '<div id="reviewAddForm" class="revise-box" hidden>' +
       '<label for="reviewAuthor">Автор отзыва</label>' +
       '<input id="reviewAuthor" type="text" maxlength="200" placeholder="Имя клиента…">' +
       '<label for="reviewText">Текст отзыва — дословно, без приукрашивания</label>' +
@@ -3584,27 +3711,33 @@
   });
 
   // v12: переключатель «Список / Календарь» внутри вкладки Посты.
+  // UX-overhaul: сегмент-контрол вместо двух больших пилюль.
   if (viewSwitchEl) viewSwitchEl.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-view]');
     if (!btn) return;
     viewMode = btn.getAttribute('data-view');
-    Array.prototype.forEach.call(viewSwitchEl.querySelectorAll('.chip'), function (c) {
+    Array.prototype.forEach.call(viewSwitchEl.querySelectorAll('.segmented-btn'), function (c) {
       c.classList.toggle('active', c === btn);
     });
+    hapticSelection();
     renderPostsView();
   });
 
-  // v12: клики внутри календаря — режим/неделя или открытие поста.
+  // v12: клики внутри календаря — режим, навигация по неделям в режиме
+  // «По датам» или открытие поста. Неделя плана — change селекта ниже.
   if (calendarView) calendarView.addEventListener('click', function (e) {
     var modeBtn = e.target.closest('[data-cal-mode]');
     if (modeBtn) {
       calMode = modeBtn.getAttribute('data-cal-mode');
+      hapticSelection();
       renderCalendar();
       return;
     }
-    var weekBtn = e.target.closest('[data-cal-week]');
-    if (weekBtn) {
-      calWeek = parseInt(weekBtn.getAttribute('data-cal-week'), 10) || 1;
+    var navBtn = e.target.closest('[data-date-week]');
+    if (navBtn) {
+      var start = dateWeekStart || mondayOfWeek(new Date());
+      dateWeekStart = addDays(start, navBtn.getAttribute('data-date-week') === 'prev' ? -7 : 7);
+      hapticSelection();
       renderCalendar();
       return;
     }
@@ -3612,9 +3745,20 @@
     if (card) openPost(card.getAttribute('data-no'));
   });
 
+  // UX-overhaul: неделя плана — селект вместо 4 чипов.
+  if (calendarView) calendarView.addEventListener('change', function (e) {
+    var sel = e.target && e.target.closest ? e.target.closest('#calWeekSelect') : null;
+    if (sel) {
+      calWeek = parseInt(sel.value, 10) || 1;
+      hapticSelection();
+      renderCalendar();
+    }
+  });
+
   tabsEl.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-tab]');
     if (!btn) return;
+    hapticSelection();
     showTab(btn.getAttribute('data-tab'));
   });
 
@@ -3623,6 +3767,21 @@
   msgHubBackBtn.addEventListener('click', showMsgHub);
   msgChannelBackBtn.addEventListener('click', showMsgHub);
   approveBtn.addEventListener('click', onApprove);
+  // UX-overhaul: «Ещё» — bottom sheet со вторичными действиями поста.
+  var moreBtn = document.getElementById('moreBtn');
+  if (moreBtn) moreBtn.addEventListener('click', function () { openSheet('postSheet'); });
+  var msgMoreBtn = document.getElementById('msgMoreBtn');
+  if (msgMoreBtn) msgMoreBtn.addEventListener('click', function () { openSheet('msgSheet'); });
+  // UX-overhaul: закрытие sheet — по backdrop, кнопке закрытия и после
+  // выбора действия (обработчик самой кнопки срабатывает первым —
+  // target, затем всплытие до .sheet).
+  Array.prototype.forEach.call(document.querySelectorAll('.sheet'), function (sheet) {
+    sheet.addEventListener('click', function (e) {
+      if (e.target.closest('[data-sheet-close]') || e.target.closest('.sheet-action')) {
+        sheet.hidden = true;
+      }
+    });
+  });
   reviseBtn.addEventListener('click', onRevise);
   sendReviseBtn.addEventListener('click', onSendRevise);
   imageBtn.addEventListener('click', onImage);
@@ -3651,11 +3810,17 @@
   openCreateBtn.addEventListener('click', function () { clearCtorSource(); openCreatePanel(); });
   createBackBtn.addEventListener('click', showList);
   // v15: Банк тем — клики по фильтрам, «Создать пост», «Отклонить».
+  // UX-overhaul: пустое состояние — кнопка-ссылка на Диалоги.
   topicsView.addEventListener('click', function (e) {
     var filterBtn = e.target.closest('[data-topics-filter]');
     if (filterBtn) {
       topicsFilter = filterBtn.getAttribute('data-topics-filter');
       renderTopicsBank();
+      return;
+    }
+    var gotoBtn = e.target.closest('[data-goto-messages]');
+    if (gotoBtn) {
+      showTab('messages');
       return;
     }
     var createBtn = e.target.closest('[data-topic-create]');
@@ -3684,9 +3849,15 @@
     addTopicBox.hidden = true;
     addTopicText.value = '';
   });
-  // v17: Отзывы — клики по фильтрам, форме добавления, «Создать пост»,
-  // «Утвердить», «Отклонить», «Есть согласие на имя».
+  // v17: Отзывы — клики по кнопке добавления, фильтрам, форме добавления,
+  // «Создать пост», «Утвердить», «Отклонить», «Есть согласие на имя».
   reviewsView.addEventListener('click', function (e) {
+    var toggleBtn = e.target.closest('[data-review-add-toggle]');
+    if (toggleBtn) {
+      var formEl = document.getElementById('reviewAddForm');
+      if (formEl) formEl.hidden = !formEl.hidden;
+      return;
+    }
     var filterBtn = e.target.closest('[data-reviews-filter]');
     if (filterBtn) {
       reviewsFilter = filterBtn.getAttribute('data-reviews-filter');

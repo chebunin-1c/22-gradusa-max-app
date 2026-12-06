@@ -7,7 +7,12 @@
    action на экран, тап-цели ≥44px, контраст по WCAG AA, safe-area,
    focus-visible, reduced-motion. Поведение и тексты не менялись
    (кроме подписи вкладки «Сообщения» → «Диалоги»: 9 букв не влезали
-   в сегмент таб-бара на 360px) — только вид. */
+   в сегмент таб-бара на 360px) — только вид.
+   UX-overhaul 2026-12-06 (plan/ux-overhaul-2026-12-06.md): токены
+   --shadow-card/--shadow-sheet/--tap-sm/--tap-md, компоненты .segmented/
+   .select/.sheet/.toolbar/.icon-btn/.empty-state, SVG-иконки вместо
+   эмодзи в chrome, тёмная тема через prefers-color-scheme (MAX тему
+   не отдаёт — проверено по исходнику SDK, см. комментарий внизу файла). */
 
 :root {
   --bg: #ffffff;
@@ -39,8 +44,12 @@
   --r-md: 12px;
   --r-lg: 14px;
   --r-pill: 999px;
-  /* Тени: у карточек — только hairline-граница, тень — у тоста. */
+  /* Тени: у карточек — только hairline-граница, тень — у тоста.
+     UX-overhaul: --shadow-card (карточки на тёмном фоне) и
+     --shadow-sheet (bottom sheet). */
   --shadow-toast: 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-sheet: 0 -4px 24px rgba(0, 0, 0, 0.25);
   /* Типографика: xs — подписи/мета, sm — вторичный текст,
      md — основной, lg — заголовки секций, xl — заголовок приложения. */
   --fs-xs: 12px;
@@ -49,8 +58,13 @@
   --fs-btn: 16px;
   --fs-lg: 17px;
   --fs-xl: 21px;
+  --fs-sheet-title: 17px;
   /* Тап-цели (Apple HIG 44pt / Material 48dp): кнопки — 48,
-     чипы и back-кнопки — 44, компактные кнопки в сетках — 44. */
+     чипы и back-кнопки — 44, компактные кнопки в сетках — 44.
+     UX-overhaul: --tap-sm (икон-кнопки в тулбаре, 36px),
+     --tap-md (чипы/back, 44px). */
+  --tap-sm: 36px;
+  --tap-md: 44px;
   --tap: 44px;
   --tap-lg: 48px;
 }
@@ -81,7 +95,6 @@ body {
 #app { max-width: 640px; margin: 0 auto; padding: var(--s3) 14px 28px; padding-bottom: max(28px, env(safe-area-inset-bottom)); }
 
 .app-header h1 { font-size: var(--fs-xl); margin: 4px 0 2px; }
-.subtitle { color: var(--hint); margin: 0 0 4px; font-size: var(--fs-sm); }
 .counter { font-weight: 600; margin: 6px 0 0; font-size: var(--fs-sm); }
 
 .demo-note {
@@ -100,7 +113,7 @@ body {
    Перенос — стандартный паттерн фильтров; ряды, которые влезают,
    остаются в одну строку. Чипы конструктора (.ctor-topic-chips) —
    тоже перенос. */
-.filters, .msg-filters, .radar-chips, .cal-mode, .cal-weeks {
+.filters, .msg-filters, .radar-chips {
   display: flex;
   gap: var(--s2);
   flex-wrap: wrap;
@@ -204,10 +217,12 @@ body {
 /* Кнопки: база — крупная цель касания (min-height 48px), текст по центру
    по вертикали и горизонтали, длинные подписи переносятся на 2 строки
    (overflow-wrap), а не обрезаются и не раздвигают экран.
-   Группы кнопок — сеткой 2×2 (см. .actions, .schedule-actions,
-   .radar-actions, .topic-actions, .reply-tools): равная высота,
-   кнопки всегда влезают. */
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: var(--s4); }
+   Группы кнопок — сеткой 2×2 (см. .schedule-actions, .radar-actions,
+   .topic-actions): равная высота, кнопки всегда влезают.
+   UX-overhaul: .actions карточки поста — столбик (primary на всю ширину
+   + ghost «Ещё»), .reply-tools диалога — одна строка
+   ([Сгенерировать] + икон-кнопка •••). */
+.actions { display: flex; flex-direction: column; gap: var(--s2); margin-top: var(--s4); }
 .btn {
   flex: 1;
   min-height: var(--tap-lg);
@@ -215,6 +230,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   text-align: center;
   border: none;
   border-radius: var(--r-md);
@@ -229,15 +245,116 @@ body {
 .btn-revise { background: var(--primary); color: var(--button-text); }
 .btn-ghost { background: var(--surface); color: var(--text); }
 .btn:disabled { opacity: 0.5; }
-.btn:active, .chip:active, .tab:active { opacity: 0.75; }
+.btn:active, .chip:active, .tab:active, .icon-btn:active, .segmented-btn:active { opacity: 0.75; }
 /* Видимый фокус с клавиатуры (доступность): без него таб-навигация
    не видна вообще. */
 .btn:focus-visible, .chip:focus-visible, .tab:focus-visible,
+.segmented-btn:focus-visible, .icon-btn:focus-visible,
 input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
-.actions .btn { flex: none; font-size: 15px; }
+.actions .btn { flex: none; width: 100%; font-size: 15px; }
+
+/* UX-overhaul: иконки — инлайн-SVG (stroke, currentColor):
+   18px в таб-баре, 16px в кнопках, 18px в икон-кнопках. */
+.icon { width: 18px; height: 18px; flex-shrink: 0; }
+.btn .icon { width: 16px; height: 16px; }
+.icon-btn .icon { width: 18px; height: 18px; }
+
+/* UX-overhaul: компактная кнопка с иконкой (тап-цель 36px — только
+   для икон-кнопок в тулбаре; основные кнопки — ≥44px). */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-sm);
+  height: var(--tap-sm);
+  min-width: var(--tap-sm);
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+/* UX-overhaul: панель инструментов в одну строку — компактная primary-
+   кнопка (auto width) + сегмент-контрол. Используется на вкладке Посты
+   и у кнопки «Добавить отзыв». */
+.toolbar { display: flex; gap: var(--s2); align-items: stretch; margin: var(--s3) 0 0; }
+.toolbar > .btn { flex: 1; min-width: 0; }
+.toolbar .create-open-btn { flex: 0 0 auto; width: auto; }
+.toolbar .segmented { flex: 1; min-width: 0; }
+
+/* UX-overhaul: сегмент-контрол на 2–4 варианта (вид постов, режим
+   календаря) вместо россыпи чипов. Активный сегмент — primary. */
+.segmented {
+  display: flex;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  padding: 2px;
+  min-height: var(--tap);
+}
+.segmented-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  border-radius: var(--r-pill);
+  padding: 6px 8px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segmented-btn.active { background: var(--primary); color: var(--button-text); }
+
+/* UX-overhaul: компактный нативный селект (неделя плана, раздел Радара)
+   вместо россыпи чипов. */
+.select {
+  min-height: var(--tap);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  padding: 8px 10px;
+  max-width: 100%;
+}
+
+/* UX-overhaul: bottom sheet — backdrop + ручка + slide-up + safe-area.
+   Закрытие — по backdrop, кнопке закрытия и после выбора действия. */
+.sheet { position: fixed; inset: 0; z-index: 50; }
+.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); }
+.sheet-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 640px;
+  margin: 0 auto;
+  background: var(--bg);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  padding: 8px 16px max(16px, env(safe-area-inset-bottom));
+  box-shadow: var(--shadow-sheet);
+  animation: sheet-up 0.2s ease-out;
+}
+@keyframes sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.sheet-handle { width: 36px; height: 4px; border-radius: 2px; background: var(--border); margin: 4px auto 8px; }
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.sheet-title { font-size: var(--fs-sheet-title); font-weight: 700; margin: 4px 0 12px; }
+.sheet-actions { display: flex; flex-direction: column; gap: var(--s2); }
+.sheet-action { width: 100%; justify-content: flex-start; }
+
+/* UX-overhaul: пустое состояние — заголовок + объяснение, откуда берётся
+   контент, + действие (а не голый «пока нет»). */
+.empty-state { text-align: center; padding: 28px 16px; }
+.empty-state-title { font-weight: 700; font-size: var(--fs-lg); color: var(--text); margin: 0 0 6px; }
+.empty-state p { color: var(--hint); font-size: var(--fs-md); margin: 0 0 12px; }
+.empty-state .btn { width: auto; }
 
 /* Поля ввода — один общий вид (v2): раньше border/radius/padding/font
    были продублированы в 4 местах с расхождениями (padding 9px vs 10px).
@@ -286,7 +403,19 @@ input[type="search"], select, textarea {
 .schedule-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: 10px; }
 .schedule-actions .btn { flex: none; font-size: 15px; }
 
-/* v5: вкладка «Создать» (конструктор контента). */
+/* v5: вкладка «Создать» (конструктор контента).
+   UX-overhaul: секции-карточки с заголовками (Тема / Вопросы клиентов /
+   Темы сезона / Сети / Референсы); разметка и id внутри — те же. */
+.ctor-section {
+  background: var(--secondary-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 14px;
+  margin-top: var(--s3);
+}
+.ctor-section-title { font-size: var(--fs-lg); margin: 0 0 10px; }
+.ctor-section .revise-box { margin-top: 0; }
+.ctor-section .schedule-nets { margin: 0; }
 .create-hint { color: var(--hint); font-size: 14px; margin: 4px 0 8px; }
 .ctor-count { color: var(--hint); font-size: 13px; margin-top: 4px; }
 .ctor-nets { margin: 14px 0 4px; }
@@ -294,15 +423,19 @@ input[type="search"], select, textarea {
 .ctor-thumb { width: 72px; height: 72px; border-radius: var(--r-sm); object-fit: cover; }
 .ctor-create-btn { width: 100%; margin-top: 16px; }
 
-/* v7: кнопка «＋ Создать пост» — вверху страницы Постов, видна сразу. */
-.create-bar { margin: var(--s3) 0 0; }
-.create-open-btn { width: 100%; }
+/* v7: кнопка «＋ Создать пост» — вверху страницы Постов, видна сразу.
+   UX-overhaul: кнопка живёт в .toolbar (см. выше), ширина — auto. */
 
 /* v12 (2026-12-05): Календарь публикаций (п.1 плана max-bot-features-7).
    Сетка 7 колонок; на узком экране (≤560px) — вертикальный список дней
-   (образец — фикс v8: min-width: 0 + overflow-wrap, 0 overflow на 360px). */
-.view-switch { display: flex; gap: 8px; margin: 12px 0 0; }
-.view-switch .chip { flex: 1; text-align: center; }
+   (образец — фикс v8: min-width: 0 + overflow-wrap, 0 overflow на 360px).
+   UX-overhaul: режим — сегмент-контрол, неделя — селект, в режиме
+   «По датам» — навигация по неделям ‹ ›. */
+.cal-controls { display: flex; gap: var(--s2); align-items: stretch; margin: var(--s3) 0; flex-wrap: wrap; }
+.cal-controls .segmented { flex: 1; min-width: 200px; }
+.cal-controls .select { flex: 0 0 auto; max-width: 170px; }
+.week-nav { display: flex; gap: var(--s2); align-items: center; margin: var(--s3) 0; }
+.week-nav .cal-title { flex: 1; text-align: center; margin: 0; min-width: 0; }
 .cal-title { font-weight: 700; font-size: 16px; margin: 14px 0 8px; }
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
 .cal-day {
@@ -388,7 +521,8 @@ input[type="search"], select, textarea {
   padding: 6px 2px;
   cursor: pointer;
 }
-.tab-icon { font-size: 18px; line-height: 1; }
+.tab-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+.tab-icon .icon { width: 18px; height: 18px; }
 .tab-label {
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -495,11 +629,11 @@ input[type="search"], select, textarea {
   resize: vertical;
 }
 .reply-box .btn { width: 100%; margin-top: 8px; }
-/* Редизайн 2026-12-06: 4 кнопки-инструмента в диалоге были стеной
-   на всю ширину (5 кнопок в столбик вместе с «Отправить»).
-   Теперь — компактная сетка 2×2, «Отправить» одна на всю ширину. */
-.reply-tools { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: var(--s2); }
-.reply-tools .btn { flex: none; width: 100%; min-height: 44px; font-size: 14px; margin-top: 0; }
+/* UX-overhaul: в диалоге — одна строка: [Сгенерировать ответ] ghost
+   компактная + икон-кнопка [•••]; «Отправить» одна на всю ширину ниже.
+   Было: стена из 4 кнопок 2×2 + «Отправить» (5 кнопок в столбик). */
+.reply-tools { display: flex; gap: var(--s2); margin-top: var(--s2); align-items: stretch; }
+.reply-tools .btn { flex: 1; min-width: 0; width: auto; min-height: var(--tap); font-size: 14px; margin-top: 0; }
 
 /* Тост — подтверждение отправки внутри приложения (в MAX нет сообщения
    бота в чат после действия). */
@@ -530,6 +664,7 @@ input[type="search"], select, textarea {
 /* Reduced motion: спиннер не крутится, если пользователь так попросил. */
 @media (prefers-reduced-motion: reduce) {
   .loader .spin, .mini-spin { animation: none; }
+  .sheet-panel { animation: none; }
 }
 
 /* v9 (2026-12-04): хаб каналов сообщений — 4 карточки с иконками.
@@ -665,4 +800,46 @@ img { max-width: 100%; }
   font-size: 13px;
   color: var(--link);
   overflow-wrap: anywhere;
+}
+
+/* UX-overhaul: тёмная тема.
+   MAX НЕ отдаёт тему приложению: в исходнике SDK max-web-app.js
+   (https://st.max.ru/js/max-web-app.js, проверено 2026-12-06) нет
+   themeParams, colorScheme, MainButton и expand — есть только initData,
+   platform, version, BackButton, HapticFeedback, SecureStorage/
+   DeviceStorage, getViewportSize, openLink, close, ready.
+   Поэтому тёмная тема — ТОЛЬКО через системный
+   @media (prefers-color-scheme: dark): переопределены ВСЕ цветовые
+   токены + тёмные варианты бейджей (7 статусов), триажа и прочих
+   цветных плашек. Светлая тема — без изменений. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --surface: #2c2c2e;
+    --text: #f2f2f7;
+    --hint: #a1a1a6;
+    --link: #5eb3f7;
+    --primary: #0a84ff;
+    --success: #30d158;
+    --danger: #ff453a;
+    --border: #38383a;
+  }
+  .st-draft { background: #3a3a3c; color: #f2f2f7; }
+  .st-review { background: #1e3a5f; color: #7fb3ff; }
+  .st-pending { background: #4a3605; color: #ffd479; }
+  .st-approved { background: #14532d; color: #86efac; }
+  .st-published { background: #134e4a; color: #5eead4; }
+  .st-regen { background: #4a2c0a; color: #fdba74; }
+  .triage-complaint { background: #4c1d1d; color: #fca5a5; }
+  .triage-question { background: #1e3a5f; color: #7fb3ff; }
+  .triage-order { background: #14532d; color: #86efac; }
+  .triage-other { background: #3a3a3c; color: #e5e5ea; }
+  .msg-unanswered { background: #4a3605; color: #ffd479; }
+  .cal-no-text { background: #4a3605; color: #ffd479; }
+  .demo-note { background: #4a3605; color: #ffd479; }
+  .ch-status.ok { color: #4ade80; }
+  .ch-status.off { color: #fbbf24; }
+  .post-thumb { background: #3a3a3c; }
+  .sheet-backdrop { background: rgba(0, 0, 0, 0.6); }
+  .toast { background: #f4f4f5; color: #1c1c1e; }
 }
