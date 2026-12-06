@@ -1,6 +1,10 @@
 /* Mini App «22 градуса» (MAX) — согласование постов.
    В MAX нет themeParams — цвета свои, нейтральные, в фирменных тонах
-   «22 градуса» (#FF3C2E / #0097EF / #161815). */
+   «22 градуса» (#FF3C2E / #0097EF / #161815).
+   Редизайн 2026-12-06 (жалоба Юрия: «всё навалено, кнопки не вылазят,
+   всё едет»): единая шкала отступов, вкладки — сеткой 3+2 на телефоне,
+   все группы кнопок — сеткой 2×2 с равной высотой, ноль горизонтального
+   скролла на 360px. Поведение и тексты не менялись — только вид. */
 
 :root {
   --bg: #ffffff;
@@ -12,6 +16,13 @@
   --button-text: #ffffff;
   --destructive: #ff3b30;
   --section-separator: #e5e5ea;
+  /* Шкала отступов: все зазоры в приложении — из неё. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
 }
 
 * { box-sizing: border-box; }
@@ -36,7 +47,7 @@ body {
   line-height: 1.45;
 }
 
-#app { max-width: 640px; margin: 0 auto; padding: 12px 14px 28px; }
+#app { max-width: 640px; margin: 0 auto; padding: var(--s3) 14px 28px; }
 
 .app-header h1 { font-size: 21px; margin: 4px 0 2px; }
 .subtitle { color: var(--hint); margin: 0 0 4px; font-size: 14px; }
@@ -51,7 +62,7 @@ body {
   font-size: 13px;
 }
 
-.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0; }
+.filters { display: flex; gap: var(--s2); flex-wrap: wrap; margin: var(--s3) 0; }
 
 .chip {
   border: 1px solid var(--section-separator);
@@ -64,14 +75,14 @@ body {
 }
 .chip.active { background: var(--button); color: var(--button-text); border-color: var(--button); }
 
-.list-view { display: flex; flex-direction: column; gap: 10px; }
+.list-view { display: flex; flex-direction: column; gap: var(--s3); margin-top: var(--s3); }
 
 .post-card {
   display: flex;
-  gap: 12px;
+  gap: var(--s3);
   background: var(--secondary-bg);
   border-radius: 14px;
-  padding: 10px;
+  padding: var(--s3);
   cursor: pointer;
   align-items: flex-start;
 }
@@ -114,7 +125,7 @@ body {
 .st-planned { background: transparent; border: 1px solid var(--section-separator); color: var(--hint); }
 .st-regen { background: #ffedd5; color: #9a3412; }
 
-.detail-view { margin-top: 4px; }
+.detail-view { margin-top: var(--s3); }
 .back-btn {
   background: none; border: none; color: var(--link);
   font-size: 15px; padding: 6px 0; cursor: pointer;
@@ -136,22 +147,37 @@ body {
 }
 .no-text { color: var(--hint); padding: 12px; }
 
-.actions { display: flex; gap: 10px; margin-top: 16px; }
+/* Кнопки: база — крупная цель касания (min-height 48px), текст по центру
+   по вертикали и горизонтали, длинные подписи переносятся на 2 строки
+   (overflow-wrap), а не обрезаются и не раздвигают экран.
+   Группы кнопок — сеткой 2×2 (см. .actions, .schedule-actions,
+   .radar-actions, .topic-actions, .reply-tools): равная высота,
+   кнопки всегда влезают. */
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: var(--s4); }
 .btn {
   flex: 1;
+  min-height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   border: none;
   border-radius: 12px;
-  padding: 13px 10px;
+  padding: 12px 10px;
   font-size: 16px;
   font-weight: 600;
+  line-height: 1.3;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .btn-approve { background: #34c759; color: #fff; }
 .btn-revise { background: var(--button); color: var(--button-text); }
 .btn-ghost { background: var(--secondary-bg); color: var(--text); }
 .btn:disabled { opacity: 0.5; }
+.btn:active, .chip:active, .tab:active { opacity: 0.75; }
+.actions .btn { flex: none; font-size: 15px; }
 
-.revise-box { margin-top: 14px; }
+.revise-box { margin-top: var(--s4); }
 .revise-box label { display: block; font-weight: 600; margin-bottom: 6px; }
 .revise-box textarea {
   width: 100%;
@@ -171,16 +197,17 @@ body {
 
 /* v5: блок расписания в карточке поста. */
 .schedule-box {
-  margin-top: 16px;
+  margin-top: var(--s4);
   background: var(--secondary-bg);
   border-radius: 12px;
-  padding: 12px;
+  padding: 14px;
 }
 .schedule-title { font-weight: 600; margin-bottom: 8px; }
 .schedule-row { display: flex; gap: 10px; flex-wrap: wrap; }
-.schedule-row label { font-size: 13px; color: var(--hint); }
+.schedule-row label { font-size: 13px; color: var(--hint); flex: 1 1 120px; min-width: 0; }
 .schedule-row input {
   display: block;
+  width: 100%;
   margin-top: 4px;
   border: 1px solid var(--section-separator);
   border-radius: 10px;
@@ -194,8 +221,8 @@ body {
 .schedule-nets label { cursor: pointer; }
 .net-disabled { color: var(--hint); cursor: not-allowed; }
 .net-note { font-size: 12px; }
-.schedule-actions { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
-.schedule-actions .btn { flex: 1 1 140px; }
+.schedule-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: 10px; }
+.schedule-actions .btn { flex: none; font-size: 15px; }
 
 /* v5: вкладка «Создать» (конструктор контента). */
 .create-hint { color: var(--hint); font-size: 14px; margin: 4px 0 8px; }
@@ -206,7 +233,7 @@ body {
 .ctor-create-btn { width: 100%; margin-top: 16px; }
 
 /* v7: кнопка «＋ Создать пост» — вверху страницы Постов, видна сразу. */
-.create-bar { margin: 12px 0 0; }
+.create-bar { margin: var(--s3) 0 0; }
 .create-open-btn { width: 100%; }
 
 /* v12 (2026-12-05): Календарь публикаций (п.1 плана max-bot-features-7).
@@ -269,19 +296,35 @@ body {
 
 .empty { color: var(--hint); text-align: center; padding: 24px 0; }
 
-/* Вкладки Посты / Сообщения */
-.tabs { display: flex; gap: 8px; margin: 14px 0 4px; }
+/* Вкладки Посты / Сообщения / Радар / Банк тем / Отзывы.
+   Редизайн 2026-12-06: 5 вкладок в один flex-ряд на 360px не влезали
+   (каждой ~60px при подписях «Сообщения», «Банк тем») — текст
+   переносился на 2–3 строки, вкладки «ехали». Теперь — сетка 3+2:
+   первый ряд Посты / Сообщения / Радар, второй — Банк тем / Отзывы
+   (вторая строка шире, подписи влезают в одну строку). На экране
+   ≥560px — снова один ряд из 5 (см. медиазапрос внизу). */
+.tabs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 14px 0 0; }
 .tab {
-  flex: 1;
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 46px;
   border: 1px solid var(--section-separator);
   background: var(--secondary-bg);
   color: var(--text);
   border-radius: 12px;
-  padding: 10px;
-  font-size: 15px;
+  padding: 9px 6px;
+  font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
+.tab:nth-child(4), .tab:nth-child(5) { grid-column: span 3; }
 .tab.active { background: var(--button); color: var(--button-text); border-color: var(--button); }
 .msg-badge {
   display: inline-block;
@@ -308,6 +351,9 @@ body {
 .msg-filters { margin: 2px 0 8px; }
 .msg-counter { color: var(--hint); font-size: 13px; margin: 2px 0 4px; }
 .msg-card { align-items: center; }
+/* Имя + бейджи «без ответа»/триажа — flex с переносом, а не инлайн-каша. */
+.msg-card .post-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.msg-card .post-title .badge { margin-top: 0; }
 .msg-avatar {
   width: 44px;
   height: 44px;
@@ -341,7 +387,7 @@ body {
   background: #fef3c7;
   color: #92400e;
 }
-.msg-history { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+.msg-history { display: flex; flex-direction: column; gap: 10px; margin: 16px 0; }
 .msg-bubble {
   max-width: 85%;
   padding: 10px 12px;
@@ -371,7 +417,7 @@ body {
 .msg-att-fallback { font-size: 13px; opacity: 0.8; word-break: break-word; }
 .msg-bubble.out a { color: inherit; }
 
-.reply-box { margin-top: 14px; }
+.reply-box { margin-top: var(--s4); }
 .reply-box label { display: block; font-weight: 600; margin-bottom: 6px; }
 .reply-box textarea {
   width: 100%;
@@ -385,6 +431,11 @@ body {
   resize: vertical;
 }
 .reply-box .btn { width: 100%; margin-top: 8px; }
+/* Редизайн 2026-12-06: 4 кнопки-инструмента в диалоге были стеной
+   на всю ширину (5 кнопок в столбик вместе с «Отправить»).
+   Теперь — компактная сетка 2×2, «Отправить» одна на всю ширину. */
+.reply-tools { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: var(--s2); }
+.reply-tools .btn { flex: none; width: 100%; min-height: 44px; font-size: 14px; margin-top: 0; }
 
 /* Тост — подтверждение отправки внутри приложения (в MAX нет сообщения
    бота в чат после действия). */
@@ -408,7 +459,7 @@ body {
 /* v9 (2026-12-04): хаб каналов сообщений — 4 карточки с иконками.
    Подключена только Группа ВКонтакте; MAX, Instagram и WhatsApp
    показывают честный статус «Не подключено». */
-.channel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.channel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .channel-card {
   background: var(--secondary-bg);
   border-radius: 14px;
@@ -442,9 +493,10 @@ body {
       растягивали страницу до 516px при ширине экрана 360px.
    2) Длинные строки без пробелов (ссылки, хэштеги, хуки) в .post-hook
       и других текстовых блоках не переносились и раздвигали документ
-      (список постов — до 623px при ширине 360px). */
-.actions { flex-wrap: wrap; }
-.actions .btn { flex: 1 1 140px; min-width: 0; }
+      (список постов — до 623px при ширине 360px).
+   Редизайн 2026-12-06: группы кнопок переведены с flex-basis 140px
+   на сетку 2×2 — тот же эффект, но с равной высотой и без «плавающих»
+   ширин; вкладки — сеткой 3+2 вместо flex-ряда. */
 .btn { min-width: 0; }
 .tab { min-width: 0; }
 .post-title, .post-hook, .post-meta, .post-planned, .detail-card h2,
@@ -469,10 +521,17 @@ img { max-width: 100%; }
   .btn { font-size: 15px; padding: 12px 8px; }
 }
 
+@media (min-width: 560px) {
+  /* Широкий экран: вкладки снова в один ряд из пяти. */
+  .tabs { grid-template-columns: repeat(5, 1fr); }
+  .tab, .tab:nth-child(4), .tab:nth-child(5) { grid-column: auto; }
+}
+
 /* v10 (2026-12-04): Радар рынка (P3) — третья вкладка.
    Карточки как у постов (.post-card), но без курсора-указателя:
-   действия — только кнопками. Кнопки решений — как .schedule-actions:
-   wrap + flex 1 1 140px (2 в ряд на 360px, наследие фикса v8). */
+   действия — только кнопками. Кнопки решений — сеткой 2×2
+   (редизайн 2026-12-06; было flex 1 1 140px — длинные подписи
+   «Ошибочное совпадение» переносились неровно). */
 .radar-chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
 .radar-card {
   background: var(--secondary-bg);
@@ -480,7 +539,7 @@ img { max-width: 100%; }
   padding: 12px;
   min-width: 0;
 }
-.radar-card + .radar-card { margin-top: 10px; }
+.radar-card + .radar-card { margin-top: var(--s3); }
 .radar-section-title { font-weight: 700; font-size: 16px; margin: 14px 0 8px; }
 .radar-card .radar-section-title { margin: 0 0 8px; }
 .radar-rows { font-size: 14px; margin-top: 6px; }
@@ -488,10 +547,10 @@ img { max-width: 100%; }
 .radar-reasons { color: var(--hint); font-size: 13px; margin-top: 6px; }
 .radar-note { color: var(--hint); font-size: 13px; margin: 8px 0; }
 .radar-badge-row { margin-top: 6px; }
-.radar-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.radar-actions .btn { flex: 1 1 140px; font-size: 14px; padding: 10px 8px; }
+.radar-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: 10px; }
+.radar-actions .btn { flex: none; width: 100%; min-height: 44px; font-size: 14px; }
 .radar-actions a.btn { text-align: center; text-decoration: none; display: block; }
-.radar-search { display: flex; gap: 8px; margin-top: 12px; }
+.radar-search { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
 .radar-search input, .radar-search select {
   flex: 1;
   min-width: 0;
@@ -508,8 +567,9 @@ img { max-width: 100%; }
 /* v15: Банк тем из вопросов клиентов (п.5 плана max-bot-features-7).
    Карточки тем — на базе .post-card; чипы конструктора — на базе .chip. */
 .topic-card .topic-text { font-weight: 600; overflow-wrap: anywhere; }
-.topic-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.topic-actions .btn { width: auto; }
+.topic-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); margin-top: 10px; }
+.topic-actions .btn { flex: none; width: 100%; min-height: 44px; font-size: 14px; }
+.topic-actions .btn:only-child { grid-column: 1 / -1; }
 .ctor-topic-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .ctor-topic-chip { text-align: left; overflow-wrap: anywhere; }
 .ctor-topic-source { margin-top: 10px; font-size: 13px; color: var(--hint); }
