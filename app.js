@@ -2915,7 +2915,7 @@
       return '<article class="post-card topic-card">' +
         '<div class="post-info">' +
         '<div class="post-title topic-text">' + esc(t.text) + '</div>' +
-        '<div class="post-meta">' + esc(fmtTopicDate(t)) + ' • добавил: ' + esc(t.created_by || '') + '</div>' +
+        '<div class="post-meta">' + (t.source_name ? 'От: ' + esc(t.source_name) + ' • ' : '') + esc(fmtTopicDate(t)) + ' • добавил: ' + esc(t.created_by || '') + '</div>' +
         topicStatusBadge(t) +
         '<div class="topic-actions">' +
         (t.status === 'new'
@@ -3135,7 +3135,7 @@
     }
     if (DEMO) {
       window.alert('Демо-режим. Worker получил бы:\n' +
-        JSON.stringify({ peer_id: currentConv.peer_id, message_id: m.id, text: text.slice(0, 120) }, null, 2));
+        JSON.stringify({ peer_id: currentConv.peer_id, message_id: m.id, text: text.slice(0, 120), source_name: currentConv.name || '' }, null, 2));
       return;
     }
     topicBusy = true;
@@ -3144,6 +3144,7 @@
       peer_id: currentConv.peer_id,
       message_id: m.id,
       text: text,
+      source_name: currentConv.name || '',
       source_date: m.date ? new Date(m.date * 1000).toISOString() : ''
     })
       .then(function (data) {
